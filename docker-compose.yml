@@ -1,0 +1,62 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: suntrap_db
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # keeps data across restarts
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      suntrap_net:
+        ipv4_address: 172.28.0.10
+
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: suntrap_pgadmin
+    env_file: .env
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    ports:
+      - "5050:80"
+    depends_on:
+      - db
+    networks:
+      suntrap_net:
+        ipv4_address: 172.28.0.11
+
+  web:
+    build: .
+    container_name: suntrap_web
+    env_file: .env
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      suntrap_net:
+        ipv4_address: 172.28.0.12
+
+volumes:
+  pgdata:
+
+networks:
+  suntrap_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16   # custom subnet (assignment requirement)
