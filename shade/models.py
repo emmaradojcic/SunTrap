@@ -1,3 +1,66 @@
-from django.db import models
+from django.conf import settings
+from django.contrib.gis.db import models
 
-# Create your models here.
+
+class Building(models.Model):
+    """A building footprint from OpenStreetMap, used to cast shadows."""
+
+    HEIGHT_SOURCES = [
+        ("tag", "OSM height tag"),
+        ("levels", "Estimated from number of floors"),
+        ("default", "Default estimate"),
+    ]
+
+    osm_id = models.BigIntegerField(unique=True, null=True, blank=True)
+    name = models.CharField(max_length=200, blank=True)
+    footprint = models.PolygonField(srid=4326)
+    height_m = models.FloatField(help_text="Height in metres")
+    height_source = models.CharField(max_length=10, choices=HEIGHT_SOURCES, default="default")
+
+    def __str__(self):
+        return self.name or f"Building {self.osm_id or self.pk}"
+
+
+class Spot(models.Model):
+    """A place to sit outside: beer garden, café terrace, bench or park."""
+
+    CATEGORIES = [
+        ("beer_garden", "Beer garden"),
+        ("terrace", "Café terrace"),
+        ("bench", "Bench"),
+        ("park", "Park / green space"),
+    ]
+
+    name = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    category = models.CharField(max_length=20, choices=CATEGORIES)
+    location = models.PointField(srid=4326)
+    osm_id = models.BigIntegerField(unique=True, null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.name
+
+
+class Stroll(models.Model):
+    """A walking route, checked for how much of it is in the sun."""
+
+    SOURCES = [
+        ("drawn", "Drawn on map"),
+        ("gps", "Recorded with GPS"),  # used in CA2
+    ]
+
+    name = models.CharField(max_length=200)
+    path = models.LineStringField(srid=4326)
+    source = models.CharField(max_length=10, choices=SOURCES, default="drawn")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name

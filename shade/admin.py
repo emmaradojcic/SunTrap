@@ -1,3 +1,21 @@
-from django.contrib import admin
+from django.contrib.gis import admin
 
-# Register your models here.
+from .models import Building, Spot, Stroll
+
+
+@admin.register(Building)
+class BuildingAdmin(admin.GISModelAdmin):
+    list_display = ("__str__", "height_m", "height_source")
+    list_filter = ("height_source",)
+
+
+@admin.register(Spot)
+class SpotAdmin(admin.GISModelAdmin):
+    list_display = ("name", "category", "created_by", "updated_at")
+    list_filter = ("category",)
+    search_fields = ("name",)
+
+
+@admin.register(Stroll)
+class StrollAdmin(admin.GISModelAdmin):
+    list_display = ("name", "source", "created_by", "created_at")
