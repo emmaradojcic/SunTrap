@@ -1,0 +1,382 @@
+# Sun Trap
+
+**Find the sunny spots in Dublin city centre, at any time of day.**
+
+Sun Trap is a location-based web app that works out which beer gardens, café terraces, parks and benches are in the sun. It projects a shadow from every building in the city centre for any date and time, then checks which outdoor spots those shadows cover. You can scrub through the day and watch the shadows move, find the nearest sunshine to where you are, and plan a walk that sticks to the sunny side of the street.
+
+Built for the Advanced Web Mapping module (CA1), TU Dublin.
+
+![The Sun Trap map on an October afternoon: building shadows in indigo, sunny spots in yellow, shaded spots in grey](docs/screenshots/map-overview.png)
+
+---
+
+## Contents
+
+1. [Features](#features)
+2. [Technology stack](#technology-stack)
+3. [Setup (local Docker deployment)](#setup-local-docker-deployment)
+4. [Test credentials](#test-credentials)
+5. [User guide](#user-guide)
+6. [Architecture](#architecture)
+7. [How the shadows are calculated](#how-the-shadows-are-calculated)
+8. [Spatial queries](#spatial-queries)
+9. [Database schema](#database-schema)
+10. [API documentation](#api-documentation)
+11. [Security](#security)
+12. [Known issues and limitations](#known-issues-and-limitations)
+13. [Screenshots](#screenshots)
+14. [Data sources and credits](#data-sources-and-credits)
+
+---
+
+## Features
+
+- **Live shadow map.** Every building in the area casts a shadow for the chosen date and time, calculated in PostGIS from the sun's real position.
+- **Daylight time slider.** The slider's track is painted with that day's night, dawn, noon and dusk. Drag it, or press **Play the day** to sweep the shadows across the city from sunrise to sunset.
+- **Sun or shade for every spot.** About 400 beer gardens, café terraces, parks and benches are shown yellow (in the sun) or grey (in the shade), and the panel counts how many are sunny.
+- **Nearest sunshine.** Tap anywhere and the app lists the five closest spots that are in the sun right now, with walking distances.
+- **Sunny Stroll walking directions.** Click a start, any stops and a destination. pgRouting finds two routes along real streets: the **quickest** and the **sunniest**. The route is coloured yellow where it's sunny and indigo where it's shaded, with a percentage. Because shadows move, the sunniest route changes through the day.
+- **Accounts.** Sign up, log in and log out from the map.
+- **Add, edit, move and delete spots** from the map. You can only change spots you added, and admins can change any spot.
+- **Save strolls** to your account, reopen them later at any time of day, and delete them.
+- **Interactive API documentation** (Swagger) at `/api/docs/`.
+- **Responsive.** On a phone the map sits on top with the controls underneath. Keyboard focus is visible and reduced-motion settings are respected.
+
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Database | PostgreSQL 16, PostGIS 3.5, pgRouting 3.8 (Docker image `pgrouting/pgrouting:16-3.5-3.8`) |
+| Back end | Python 3.12, Django 6.1 with GeoDjango, Django REST Framework, djangorestframework-gis, drf-spectacular (OpenAPI/Swagger) |
+| Sun position | `astral` (solar elevation and azimuth for Dublin) |
+| Front end | Leaflet 1.9.4, Bootstrap 5.3.3, plain JavaScript (`fetch`), OpenStreetMap tiles |
+| Data | OpenStreetMap via the Overpass API (buildings, outdoor spots, walking network) |
+| Deployment | Docker Compose: `web` (Django), `db` (PostGIS + pgRouting), `pgadmin`, on a custom bridge network `172.28.0.0/16` |
+| Admin tools | Django admin (with map widgets), pgAdmin 4 |
+
+## Setup (local Docker deployment)
+
+The brief requires a local containerised deployment, which this is. Cloud deployment is planned for CA2.
+
+**You need:** Docker Desktop (with WSL 2 on Windows) and Git.
+
+```bash
+# 1. Get the code
+git clone https://github.com/emmaradojcic/SunTrap.git
+cd SunTrap
+
+# 2. Create your environment file and fill in your own values
+cp .env.example .env            # Windows PowerShell: copy .env.example .env
+
+# 3. Build and start the three containers
+docker compose up -d --build
+
+# 4. Create the database tables (this also switches on pgRouting)
+docker compose exec web python manage.py migrate
+
+# 5. Import buildings, outdoor spots and the walking network from OpenStreetMap
+docker compose exec web python manage.py import_osm
+
+# 6. Create an admin account
+docker compose exec web python manage.py createsuperuser
+```
+
+Then open:
+
+| What | Address |
+|---|---|
+| The map | http://localhost:8000 |
+| API documentation (Swagger) | http://localhost:8000/api/docs/ |
+| Browsable API | http://localhost:8000/api/ |
+| Django admin | http://localhost:8000/admin/ |
+| pgAdmin | http://localhost:5050 (server host `db`, port `5432`) |
+
+**About the import.** `import_osm` downloads from OpenStreetMap's public Overpass servers. They are often busy; if one fails, the command automatically tries two mirror servers. Downloads are cached in `data/raw/`, so later runs (and the demo) work offline. Use `--refresh` to download fresh data, or `--clear` to remove previously imported data first.
+
+**Stopping.** `docker compose down` stops everything and keeps the data. Don't add `-v`, because that deletes the database volume.
+
+### Environment variables
+
+All configuration comes from `.env`. See [`.env.example`](.env.example). No secrets are committed.
+
+| Variable | Purpose |
+|---|---|
+| `DJANGO_SECRET_KEY` | Django's signing key (50+ random characters) |
+| `DJANGO_DEBUG` | `True` for local development |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated host names |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Database connection (host is the Docker service name `db`) |
+| `PGADMIN_EMAIL`, `PGADMIN_PASSWORD` | pgAdmin login |
+
+## Test credentials
+
+For assessment, an ordinary (non-admin) account is set up in the demo database:
+
+| Username | Password |
+|---|---|
+| `demo` | `sunny-dublin-demo` |
+
+You can also create your own account from the map with **Log in → Create an account**.
+
+## User guide
+
+1. **Pick a time.** Drag the slider, or use **Now** for the current time and **Midsummer** for a long sunny afternoon. **Play the day** animates from sunrise to sunset.
+2. **Read the map.** Indigo areas are building shadows. Yellow dots are in the sun and grey dots are in the shade. Click a dot for its name and details. Use the chips (Beer gardens, Café terraces, Parks, Benches) to show or hide each type.
+3. **Find the nearest sunshine.** Click anywhere on the map. A pin drops, and the panel lists the five closest sunny spots with distances. Click a name to fly to it.
+4. **Plan a sunny stroll.** Click **Plan a stroll**, click where you'll start, then where you're going (add stops if you like), and press **Finish**. Choose **Sunniest** or **Quickest** to compare. Move the time slider to see how the routes change. Log in to **Save stroll**, and reopen it later from **Your strolls**.
+5. **Add a spot.** Log in, click **Add a spot**, click its location on the map, and fill in the form. To change one of your spots later, click it and choose **Edit** (where **Move it** changes its location) or **Delete**.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["Map page<br/>Leaflet + Bootstrap<br/>map.js"]
+    end
+
+    subgraph Docker["Docker network suntrap_net · 172.28.0.0/16"]
+        WEB["web · 172.28.0.12 · port 8000<br/>Django + Django REST Framework<br/>views → services.py"]
+        DB[("db · 172.28.0.10 · port 5432<br/>PostgreSQL 16<br/>PostGIS + pgRouting")]
+        PGA["pgadmin · 172.28.0.11 · port 5050"]
+    end
+
+    TILES["OpenStreetMap<br/>tile server"]
+    OVERPASS["Overpass API<br/>(OpenStreetMap data)"]
+
+    UI -- "fetch(): JSON / GeoJSON<br/>session cookie + CSRF token" --> WEB
+    WEB -- "ORM + spatial SQL" --> DB
+    PGA -- "SQL" --> DB
+    UI -- "map tiles" --> TILES
+    WEB -. "import_osm (one-off, cached)" .-> OVERPASS
+```
+
+The app follows Django's model-view-template pattern, with the business logic separated out:
+
+| Part | File | Role |
+|---|---|---|
+| Models | `shade/models.py` | `Building`, `Spot`, `Stroll`, `Walkway` |
+| Spatial logic | `shade/services.py` | Sun position, shadows, sun/shade checks, nearest sunshine, stroll sunshine, routing. Kept out of the views so the same functions can be reused by WebSockets and the mobile app in CA2. |
+| API views | `shade/views.py`, `shade/auth_views.py` | Parse and validate requests, call `services.py`, return GeoJSON |
+| Validation | `shade/serializers.py` | Field and geometry rules (e.g. spots must be in County Dublin) |
+| Permissions | `shade/permissions.py` | Owners (and admins) only can change things |
+| Template | `shade/templates/shade/map.html` | A single page. All data is loaded from the API, so the front end is decoupled. |
+| Front end | `shade/static/shade/js/map.js`, `css/map.css` | Map, time controls, forms, routing |
+| Data import | `shade/management/commands/import_osm.py` | Downloads and cleans OpenStreetMap data |
+
+**What happens when you drag the time slider:** `map.js` waits 150ms after the last movement, cancels any older requests that are still loading, and requests `/api/shadows/` and `/api/spots/sunny/` for the visible map area and the new time. `services.py` works out the sun's position with `astral` and runs one SQL query per endpoint in PostGIS. The browser redraws the shadows and recolours the spots.
+
+## How the shadows are calculated
+
+1. **Sun position.** `astral` gives the sun's **elevation** (height above the horizon) and **azimuth** (compass direction) for the chosen time, seen from the centre of Dublin.
+2. **Shadow length.** A building of height *h* casts a shadow *h / tan(elevation)* long, pointing directly away from the sun. Very low sun is capped at 400m.
+3. **Shadow shape.** In PostGIS, each footprint is converted to Irish Transverse Mercator (**EPSG:2157**) so that distances are in metres. A copy is shifted along the shadow direction (`ST_Translate`), and the original and shifted shapes are wrapped together (`ST_ConvexHull`). That hull is the shadow.
+4. **Building heights.** OpenStreetMap's `height` tag is used where present. Otherwise the height is the number of floors × 3m, and otherwise a 12m default (about four storeys). Each building records which method was used (`height_source`).
+5. **Night.** Below 1° of elevation everything is in shade, and the map dims.
+
+Geometries are stored in WGS84 (EPSG:4326) because that's what Leaflet and GeoJSON use, and they are only transformed to EPSG:2157 for measurements.
+
+## Spatial queries
+
+All of these are in `shade/services.py` unless noted. They use the GiST spatial indexes wherever possible.
+
+| # | Feature | Technique |
+|---|---|---|
+| 1 | Shadow projection | `ST_Transform` to EPSG:2157, `ST_Translate`, `ST_Collect`, `ST_ConvexHull` |
+| 2 | Only work on the visible area | `&&` bounding-box test against `ST_MakeEnvelope`, which uses the GiST index |
+| 3 | Is a spot in the sun? | `ST_Intersects` with every shadow, ignoring the spot's own building (`ST_Contains`), because OSM often places a pub as a point inside its building |
+| 4 | Nearest sunny spots | `ST_DWithin` radius search and `ST_Distance` ranking, in metres |
+| 5 | How sunny is a route? | `ST_Union` of the shadows touching the route, `ST_Intersection` with the route, `ST_CollectionExtract` and `ST_Length` |
+| 6 | Snap a click to the street network | K-nearest-neighbour ordering with `<->` (index-assisted), then geography `ST_Distance` |
+| 7 | Quickest and sunniest walking routes | **pgRouting** `pgr_dijkstra`. For the sunniest route each street's cost is its length plus 2× the metres of it in shadow at that moment. |
+| 8 | Building the walking network | OSM ways are cut into junction-to-junction edges (`import_osm.py`), and lengths are computed with `ST_Length(ST_Transform(…, 2157))` |
+| 9 | Spot filtering and validation | `location__intersects` bounding-box filter (`views.py`), and a County Dublin containment check (`serializers.py`) |
+
+**Performance.** All 3,287 shadows are calculated in under half a second in pgAdmin, and repeat API calls take about 0.1 seconds. Measures that keep it fast:
+
+- **GiST indexes** on every geometry column, created automatically by GeoDjango.
+- **Visible area only:** requests are limited to the area on screen (and the API rejects areas larger than 0.1°).
+- **Shadows calculated once per query:** a `MATERIALIZED` CTE stops PostgreSQL recalculating them for every spot it checks.
+- **Indexed temporary table for routing:** the sunniest route first writes that moment's shadows into a temporary table with its own GiST index, so pgRouting can cost every street against them quickly.
+
+## Database schema
+
+Migrations are in [`shade/migrations/`](shade/migrations/).
+
+```mermaid
+erDiagram
+    auth_user ||--o{ shade_spot : "adds"
+    auth_user ||--o{ shade_stroll : "saves"
+
+    shade_building {
+        bigint id PK
+        bigint osm_id "unique, from OpenStreetMap"
+        varchar name
+        polygon footprint "SRID 4326, GiST index"
+        float height_m "metres"
+        varchar height_source "tag, levels or default"
+    }
+    shade_spot {
+        bigint id PK
+        varchar name
+        text description
+        varchar category "beer_garden, terrace, bench, park"
+        point location "SRID 4326, GiST index"
+        bigint osm_id "unique, null if added by a user"
+        int created_by_id FK "null for imported spots"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    shade_stroll {
+        bigint id PK
+        varchar name
+        linestring path "SRID 4326, GiST index"
+        varchar source "drawn (CA1) or gps (CA2)"
+        int created_by_id FK
+        timestamptz created_at
+    }
+    shade_walkway {
+        bigint id PK
+        bigint osm_id "the OSM way it was cut from"
+        varchar name
+        varchar highway "OSM highway type"
+        linestring geom "SRID 4326, GiST index"
+        bigint source "junction (OSM node id), indexed"
+        bigint target "junction (OSM node id), indexed"
+        float length_m "metres"
+    }
+    auth_user {
+        int id PK
+        varchar username
+    }
+```
+
+**Design notes**
+
+- **All three geometry types are used:** points (spots), lines (strolls and the walking network) and polygons (buildings).
+- **Shadows aren't stored.** They depend on the time, so they're calculated on demand from the buildings. This avoids storing millions of time-specific rows.
+- **`shade_walkway` is in pgRouting's standard edge format** (`id`, `source`, `target`, cost), so no separate topology step is needed.
+- **Two fields exist for CA2:** `Stroll.source` (GPS-recorded walks) and `Spot.created_by` (user features and notifications).
+- **Data volume:** 3,287 buildings and 410 outdoor spots (45 beer gardens, 89 café terraces, 15 parks, 261 benches).
+
+## API documentation
+
+Full interactive documentation, with request and response formats, is at **`/api/docs/`** (Swagger UI, generated by drf-spectacular). The OpenAPI schema is at `/api/schema/`.
+
+Most endpoints take `?at=2027-06-21T15:00` (Dublin time, defaults to now) and `?bbox=west,south,east,north`. Map data is returned as GeoJSON.
+
+| Method | Endpoint | Who | What it does |
+|---|---|---|---|
+| GET | `/api/sun/` | Anyone | Sun elevation and azimuth, sunrise, noon and sunset |
+| GET | `/api/shadows/` | Anyone | Building shadows as a GeoJSON FeatureCollection |
+| GET | `/api/spots/` | Anyone | List spots (filter by `category`, `bbox`) |
+| POST | `/api/spots/` | Logged in | Add a spot (GeoJSON Feature) |
+| GET | `/api/spots/{id}/` | Anyone | One spot |
+| PATCH / PUT | `/api/spots/{id}/` | Owner or admin | Edit or move a spot |
+| DELETE | `/api/spots/{id}/` | Owner or admin | Delete a spot |
+| GET | `/api/spots/sunny/` | Anyone | Every spot in view with `in_sun`, plus a summary count |
+| GET | `/api/spots/nearest-sunny/` | Anyone | Closest sunny spots to `lat`, `lon` (`radius`, `limit`) |
+| GET | `/api/route/` | Anyone | Walking directions through `points=lon,lat;lon,lat`, `mode=quickest` or `sunniest` |
+| POST | `/api/strolls/check/` | Anyone | How much of a given LineString is sunny |
+| GET / POST | `/api/strolls/` | Logged in | Your saved strolls, or save one |
+| GET / PATCH / DELETE | `/api/strolls/{id}/` | Owner | One of your strolls |
+| GET | `/api/strolls/{id}/sunshine/` | Owner | How sunny a saved stroll is at a given time |
+| GET | `/api/auth/me/` | Anyone | Who is logged in (also sets the CSRF cookie) |
+| POST | `/api/auth/login/`, `/api/auth/logout/`, `/api/auth/register/` | Anyone | Accounts |
+
+Example:
+
+```
+GET /api/spots/nearest-sunny/?lat=53.3438&lon=-6.2546&at=2027-06-21T15:00
+```
+
+Errors come back as HTTP 400 with a plain-English message, for example `{"at": "Use ISO format, for example 2027-06-21T15:00."}`.
+
+## Security
+
+- **Secrets in `.env`.** All secrets are loaded from `.env`, which is git-ignored. Only `.env.example`, with placeholder values, is committed.
+- **Permissions on every endpoint.** Reading is open. Creating needs a login. Editing and deleting are limited to the owner or an admin (`IsOwnerOrReadOnly`). Strolls are private to their owner. The map hides buttons you can't use, but the API is what enforces the rules.
+- **CSRF protection.** Every request that changes data must carry Django's CSRF token; without it the API returns 403.
+- **Rate limiting.** Login and sign-up allow 10 attempts per minute per IP address, to slow down password guessing.
+- **Password rules.** Django's password validators require at least 8 characters, a password that isn't common and isn't all numbers, and one that isn't too similar to the username.
+- **Input validation.** Coordinates must be in County Dublin (this also catches swapped latitude and longitude). Strolls must be 20m–10km long, map areas are size-limited, and dates must be valid.
+- **SQL injection.** Raw SQL always uses query parameters. The one exception is the text pgRouting needs, which only contains numbers the server calculated itself.
+- **No HTML injection.** User-entered names are escaped before being shown in popups.
+
+## Known issues and limitations
+
+- **Building heights are mostly estimates.** Only 19 buildings have a height tag in OpenStreetMap and 1,104 have a floor count. The other 2,164 (66%) use a 12m default, so their shadows are approximate.
+- **Shadow shapes are simplified.** The convex hull slightly overestimates shadows for L-shaped and U-shaped buildings.
+- **Only buildings cast shadows.** Trees, terrain and clouds are ignored. A cloudy-weather check using a weather API is planned for CA2.
+- **The coverage area is fixed.** It runs roughly from Temple Bar and O'Connell Bridge to St Stephen's Green and Merrion Square. Shadows stop at the edge of this area.
+- **Spots inside buildings.** OSM often places a pub as a point inside its own building. That building's shadow is ignored for that spot, which is usually right for beer gardens and terraces but not always.
+- **Sunniest route is a trade-off.** It uses a fixed shade penalty (each shaded metre counts as 3 metres). It's good at short sunny detours, but it isn't a guarantee of the absolute sunniest path.
+- **Overpass is unreliable.** The OpenStreetMap download servers are often overloaded. Mitigations: mirror fallback and a local cache.
+- **Development server.** Django runs with `runserver` and `DEBUG=True`. A production setup (Gunicorn behind Nginx, `DEBUG=False`, HTTPS) was optional for CA1 and is planned for the CA2 cloud deployment.
+- **Map tiles.** They come from OpenStreetMap's volunteer-run tile server, which is fine for light use like this but not for a public launch.
+- **Login rate limit storage.** The rate limit uses Django's in-memory cache, so it resets when the server restarts.
+
+## Screenshots
+
+**The map on a mid-October afternoon.** Long shadows cover most of the city; the parks and the Liffey quays stay sunny.
+
+![Map overview](docs/screenshots/map-overview.png)
+
+**Midsummer afternoon.**
+
+![Map at midsummer](docs/screenshots/map-midsummer.png)
+
+**Sunny Stroll: sunniest vs quickest route.**
+
+![Sunniest and quickest walking routes](docs/screenshots/route-sunniest-vs-quickest.png)
+
+**Nearest sunshine to a dropped pin.**
+
+![Nearest sunny spots](docs/screenshots/nearest-sunshine.png)
+
+**Adding a spot, and a spot's popup with Edit and Delete for its owner.**
+
+![Add a spot form](docs/screenshots/spot-add-dialog.png)
+![Spot popup](docs/screenshots/spot-popup-edit.png)
+
+**Sign-up with Django's password rules.**
+
+![Sign-up validation](docs/screenshots/signup-validation.png)
+
+**Phone layout.**
+
+![Phone layout](docs/screenshots/phone-layout.png)
+
+**Swagger API documentation.**
+
+![Swagger](docs/screenshots/api-swagger.png)
+
+**API: spots marked in sun or shade, with a summary.**
+
+![Sunny spots API](docs/screenshots/api-sunny-spots.png)
+
+**API: nearest sunny spots, with distances in metres.**
+
+![Nearest sunny API](docs/screenshots/api-nearest-sunny.png)
+
+**Imported OpenStreetMap buildings in pgAdmin's geometry viewer.**
+
+![pgAdmin](docs/screenshots/pgadmin-buildings.png)
+
+**The three running containers.**
+
+![docker compose ps](docs/screenshots/docker-containers.png)
+
+**Django admin with map widgets.**
+
+![Django admin](docs/screenshots/django-admin.png)
+
+## Data sources and credits
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the Open Database Licence (ODbL).
+- Map tiles from the OpenStreetMap Foundation tile servers.
+- Sun position calculations: [astral](https://github.com/sffjunkie/astral).
+- Routing: [pgRouting](https://pgrouting.org/).
+- Generative AI (Claude, by Anthropic) was used as a coding assistant for design discussion, code generation and debugging. I ran, tested and integrated everything in this repository.
+
+---
+
+Emma Radojcic · c22369396 · BSc Computer Science International (TU858) · Technological University Dublin
