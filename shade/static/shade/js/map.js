@@ -6,6 +6,8 @@
  *   /api/shadows/              building shadows for the current view and time
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
+ *   /api/spots/                add, edit and delete your own spots
+ *   /api/auth/...              who's logged in, log in, log out, create account
  */
 (function () {
   "use strict";
@@ -34,6 +36,9 @@
     markers: new Map(),
     pin: null,
     playTimer: null,
+    user: { authenticated: false, username: null, is_staff: false },
+    placing: null,       // function to call with the clicked location while placing a spot
+    draft: null,         // the spot being added or edited: { id, latlng }
   };
 
   const $ = (id) => document.getElementById(id);
@@ -74,6 +79,7 @@
 
   const spotLayer = L.layerGroup().addTo(map);
   const pinLayer = L.layerGroup().addTo(map);
+  const draftLayer = L.layerGroup().addTo(map);
 
   // ---------- Talking to the API ----------
 
@@ -91,6 +97,45 @@
       throw new Error(message);
     }
     return response.json();
+  }
+
+  // Sends a change (POST, PATCH, DELETE) with the CSRF token Django needs.
+  // The token is read fresh each time because Django changes it on login.
+  async function send(method, url, body) {
+    const response = await fetch(url, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-CSRFToken": getCookie("csrftoken"),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let data = null;
+    try { data = await response.json(); } catch (_) { /* empty or HTML response */ }
+    return { ok: response.ok, status: response.status, data };
+  }
+
+  // Turns API errors like {"name": ["This field may not be blank."]} into one readable message.
+  function errorText(result) {
+    const labels = { name: "Name", category: "Type", location: "Location", description: "Description",
+                     username: "Username", password: "Password" };
+    if (result.status === 403 && (!result.data || !result.data.detail)) {
+      return "Your session has expired. Reload the page and try again.";
+    }
+    if (!result.data) return `Something went wrong (error ${result.status}). Try again.`;
+    if (result.data.detail) return result.data.detail;
+    return Object.entries(result.data)
+      .map(([field, messages]) => {
+        const text = Array.isArray(messages) ? messages.join(" ") : String(messages);
+        return labels[field] ? `${labels[field]}: ${text}` : text;
+      })
+      .join(" ");
+  }
+
+  function getCookie(name) {
+    const match = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+    return match ? decodeURIComponent(match[1]) : "";
   }
 
   function atParam() {
@@ -155,20 +200,38 @@
         color: p.in_sun ? "#8a6200" : "#4b5868",
         fillColor: p.in_sun ? "#f2b705" : "#93a1b3",
         fillOpacity: 0.95,
-      }).bindPopup(popupHtml(p));
+      }).bindPopup(popupHtml(feature));
 
+      marker.feature = feature;
       marker.addTo(spotLayer);
       state.markers.set(feature.id, marker);
     }
   }
 
-  function popupHtml(p) {
+  function popupHtml(feature) {
+    const p = feature.properties;
     const sunText = p.in_sun ? "In the sun" : "In the shade";
-    return (
+    let html =
       `<p class="popup-name">${escapeHtml(p.name)}</p>` +
       `<p class="popup-meta">${CATEGORY_NAMES[p.category] || p.category}</p>` +
-      `<p class="popup-sun ${p.in_sun ? "is-sunny" : "is-shaded"}">${sunText} at ${hhmm(state.minutes)}</p>`
-    );
+      `<p class="popup-sun ${p.in_sun ? "is-sunny" : "is-shaded"}">${sunText} at ${hhmm(state.minutes)}</p>`;
+    if (p.description && p.description !== "Imported from OpenStreetMap") {
+      html += `<p class="popup-desc">${escapeHtml(p.description)}</p>`;
+    }
+    html += `<p class="popup-by">${p.created_by ? `Added by ${escapeHtml(p.created_by)}` : "From OpenStreetMap"}</p>`;
+    if (canEdit(p)) {
+      html +=
+        `<div class="popup-actions">` +
+        `<button type="button" data-action="edit" data-id="${feature.id}">Edit</button>` +
+        `<button type="button" data-action="delete" data-id="${feature.id}" class="danger">Delete</button>` +
+        `</div>`;
+    }
+    return html;
+  }
+
+  // Mirrors the API's rule: you can change your own spots; admins can change any.
+  function canEdit(p) {
+    return state.user.authenticated && (state.user.is_staff || p.created_by === state.user.username);
   }
 
   function showSun(sun, summary) {
@@ -349,9 +412,236 @@
 
   map.on("moveend", refreshSoon);
   map.on("click", (e) => {
+    if (state.placing) {
+      const done = state.placing;
+      stopPlacing();
+      done(e.latlng);
+      return;
+    }
     state.pin = e.latlng;
     findNearby();
   });
+
+  // Edit and Delete buttons live inside popups, so wire them up when a popup opens.
+  map.on("popupopen", (e) => {
+    const node = e.popup.getElement();
+    node.querySelectorAll("[data-action]").forEach((button) => {
+      const marker = state.markers.get(Number(button.dataset.id));
+      if (!marker) return;
+      button.addEventListener("click", () => {
+        map.closePopup();
+        if (button.dataset.action === "edit") openSpotDialog(marker.feature);
+        else deleteSpot(marker.feature);
+      });
+    });
+  });
+
+  // ---------- Accounts ----------
+
+  const authDialog = $("auth-dialog");
+  let authMode = "login";
+  let afterLogin = null;
+
+  async function loadUser() {
+    try {
+      state.user = await getJSON("/api/auth/me/");
+    } catch (_) { /* stay logged out */ }
+    showAccount();
+  }
+
+  function showAccount() {
+    const u = state.user;
+    $("account-name").textContent = u.authenticated ? `Logged in as ${u.username}` : "";
+    $("login-btn").hidden = u.authenticated;
+    $("logout-btn").hidden = !u.authenticated;
+    drawSpots();   // popups show Edit and Delete only on spots you can change
+  }
+
+  function openAuth(note, then) {
+    afterLogin = then || null;
+    setAuthMode("login");
+    $("auth-note").textContent = note || "Log in to add your own spots.";
+    $("auth-form").reset();
+    authDialog.showModal();
+  }
+
+  function setAuthMode(mode) {
+    authMode = mode;
+    const isLogin = mode === "login";
+    $("auth-title").textContent = isLogin ? "Log in" : "Create an account";
+    $("auth-submit").textContent = isLogin ? "Log in" : "Create account";
+    $("auth-switch").textContent = isLogin ? "New here? Create an account" : "Already have an account? Log in";
+    $("auth-hint").hidden = isLogin;
+    $("auth-form").password.autocomplete = isLogin ? "current-password" : "new-password";
+    $("auth-error").textContent = "";
+  }
+
+  $("auth-switch").addEventListener("click", () => setAuthMode(authMode === "login" ? "register" : "login"));
+
+  $("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const username = form.username.value.trim();
+    const password = form.password.value;
+    if (!username || !password) {
+      $("auth-error").textContent = "Enter a username and password.";
+      return;
+    }
+    $("auth-submit").disabled = true;
+    const url = authMode === "login" ? "/api/auth/login/" : "/api/auth/register/";
+    const result = await send("POST", url, { username, password });
+    $("auth-submit").disabled = false;
+    if (!result.ok) {
+      $("auth-error").textContent = errorText(result);
+      return;
+    }
+    state.user = result.data;
+    authDialog.close();
+    showAccount();
+    setStatus(authMode === "login" ? `Logged in as ${state.user.username}.` : `Account created. Welcome, ${state.user.username}.`);
+    if (afterLogin) { const next = afterLogin; afterLogin = null; next(); }
+  });
+
+  $("login-btn").addEventListener("click", () => openAuth());
+  $("logout-btn").addEventListener("click", async () => {
+    const result = await send("POST", "/api/auth/logout/");
+    if (result.ok) state.user = result.data;
+    showAccount();
+    setStatus("Logged out.");
+  });
+
+  // ---------- Adding, editing and deleting spots ----------
+
+  const spotDialog = $("spot-dialog");
+
+  function startPlacing(text, onPlace) {
+    stopPlaying();
+    map.closePopup();
+    state.placing = onPlace;
+    $("placing-text").textContent = text;
+    $("placing").hidden = false;
+    $("map").classList.add("is-placing");
+  }
+
+  function stopPlacing() {
+    state.placing = null;
+    $("placing").hidden = true;
+    $("map").classList.remove("is-placing");
+  }
+
+  $("placing-cancel").addEventListener("click", () => {
+    stopPlacing();
+    clearDraft();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.placing) { stopPlacing(); clearDraft(); }
+  });
+
+  $("add-spot").addEventListener("click", () => {
+    const begin = () => startPlacing("Click the map where the spot is.", (latlng) => openSpotDialog(null, latlng));
+    if (state.user.authenticated) begin();
+    else openAuth("Log in to add a spot. It only takes a minute to create an account.", begin);
+  });
+
+  // feature = an existing spot to edit, or null to add a new one at latlng.
+  function openSpotDialog(feature, latlng) {
+    const form = $("spot-form");
+    form.reset();
+    $("spot-error").textContent = "";
+    if (feature) {
+      const [lon, lat] = feature.geometry.coordinates;
+      const p = feature.properties;
+      state.draft = { id: feature.id, latlng: L.latLng(lat, lon) };
+      form.name.value = p.name;
+      form.category.value = p.category;
+      form.description.value = p.description === "Imported from OpenStreetMap" ? "" : (p.description || "");
+      $("spot-title").textContent = "Edit spot";
+      $("spot-submit").textContent = "Save changes";
+    } else {
+      state.draft = { id: null, latlng };
+      $("spot-title").textContent = "Add a spot";
+      $("spot-submit").textContent = "Add spot";
+    }
+    showDraft();
+    spotDialog.showModal();
+  }
+
+  function showDraft() {
+    draftLayer.clearLayers();
+    const { latlng } = state.draft;
+    L.circleMarker(latlng, { radius: 10, weight: 3, color: "#2f3b44", fillColor: "#f2b705", fillOpacity: 1, dashArray: "3 3" })
+      .addTo(draftLayer);
+    $("spot-where").textContent = `Location ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}.`;
+  }
+
+  function clearDraft() {
+    state.draft = null;
+    draftLayer.clearLayers();
+  }
+
+  // "Move it": hide the form, let the user click a new location, then bring the form back
+  // with everything they'd typed still in it.
+  $("spot-move").addEventListener("click", () => {
+    spotDialog.dataset.moving = "true";
+    spotDialog.close();
+    startPlacing("Click the spot's new location.", (latlng) => {
+      state.draft.latlng = latlng;
+      showDraft();
+      spotDialog.showModal();
+    });
+  });
+
+  spotDialog.addEventListener("close", () => {
+    if (spotDialog.dataset.moving === "true") { delete spotDialog.dataset.moving; return; }
+    clearDraft();
+  });
+
+  $("spot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const name = form.name.value.trim();
+    if (!name) {
+      $("spot-error").textContent = "Give the spot a name.";
+      form.name.focus();
+      return;
+    }
+    const { id, latlng } = state.draft;
+    const body = {
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [+latlng.lng.toFixed(6), +latlng.lat.toFixed(6)] },
+      properties: { name, category: form.category.value, description: form.description.value.trim() },
+    };
+    $("spot-submit").disabled = true;
+    const result = id ? await send("PATCH", `/api/spots/${id}/`, body) : await send("POST", "/api/spots/", body);
+    $("spot-submit").disabled = false;
+    if (!result.ok) {
+      $("spot-error").textContent = errorText(result);
+      return;
+    }
+    spotDialog.close();
+    setStatus(id ? `Saved changes to ${name}.` : `Added ${name}.`);
+    refresh();
+  });
+
+  async function deleteSpot(feature) {
+    const name = feature.properties.name;
+    if (!window.confirm(`Delete ${name}? This can't be undone.`)) return;
+    const result = await send("DELETE", `/api/spots/${feature.id}/`);
+    if (!result.ok) {
+      showError(errorText(result));
+      return;
+    }
+    setStatus(`Deleted ${name}.`);
+    refresh();
+  }
+
+  document.querySelectorAll("dialog [data-close]").forEach((button) => {
+    button.addEventListener("click", () => button.closest("dialog").close());
+  });
+
+  function setStatus(message) {
+    $("status").textContent = message;
+  }
 
   // ---------- Small helpers ----------
 
@@ -395,5 +685,6 @@
   // ---------- Start ----------
 
   $("date").value = state.date;
+  loadUser();
   loadDay().then(refresh);
 })();

@@ -273,14 +273,154 @@ body {
   font-size: 0.9rem;
 }
 
+/* ---------- Account and adding spots ---------- */
+
+.account {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 10px;
+  margin: -6px 0 6px;
+  font-size: 0.85rem;
+  color: var(--granite-soft);
+}
+
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--granite);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--sun);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.btn-add {
+  width: 100%;
+  margin-top: 14px;
+  border: 2px dashed var(--sun);
+  background: transparent;
+  color: var(--granite);
+  font-weight: 700;
+  border-radius: 12px;
+  padding: 8px;
+}
+.btn-add:hover { background: rgba(242, 183, 5, 0.12); color: var(--granite); border-color: var(--sun); }
+
+.status {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
+  color: var(--granite-soft);
+}
+.status:empty { display: none; }
+
+/* Banner while choosing a spot's location on the map */
+.placing {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 16px;
+  background: var(--granite);
+  color: var(--limestone);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(38, 48, 79, 0.3);
+  font-weight: 700;
+  max-width: calc(100vw - 32px);
+}
+.placing[hidden] { display: none; }
+.placing .btn-quiet { color: var(--limestone); border-color: rgba(255, 255, 255, 0.35); }
+#map.is-placing, #map.is-placing .leaflet-interactive { cursor: crosshair; }
+
+/* Pop-up forms */
+.sheet {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 22px 18px;
+  border: 1px solid var(--limestone-edge);
+  border-radius: 16px;
+  background: var(--limestone);
+  color: var(--granite);
+  box-shadow: 0 20px 50px rgba(38, 48, 79, 0.35);
+}
+.sheet::backdrop { background: rgba(38, 48, 79, 0.45); }
+
+.sheet-title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.35rem;
+}
+.sheet-note {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+  color: var(--granite-soft);
+}
+.field {
+  display: block;
+  margin-bottom: 12px;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+.field .form-control, .field .form-select {
+  margin-top: 4px;
+  font-weight: 400;
+  background-color: #fff;
+}
+.optional { font-weight: 400; color: var(--granite-soft); }
+.form-error {
+  margin: 0 0 10px;
+  color: var(--error);
+  font-size: 0.9rem;
+}
+.form-error:empty { display: none; }
+.sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sheet-switch {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .field .form-control, .field .form-select {
+    background-color: #111820;
+    color: var(--granite);
+    border-color: var(--limestone-edge);
+  }
+}
+
 /* ---------- Popups ---------- */
 
 .leaflet-popup-content { font-family: var(--font-body); color: #2f3b44; margin: 12px 14px; }
-.popup-name { font-weight: 700; font-size: 1rem; margin: 0; }
-.popup-meta { margin: 2px 0 0; color: #5b6872; }
-.popup-sun { margin: 6px 0 0; font-weight: 700; }
-.popup-sun.is-sunny { color: var(--sun-deep); }
-.popup-sun.is-shaded { color: var(--mist-deep); }
+.leaflet-popup-content .popup-name { font-weight: 700; font-size: 1rem; margin: 0; }
+.leaflet-popup-content .popup-meta { margin: 2px 0 0; color: #5b6872; }
+.leaflet-popup-content .popup-sun { margin: 6px 0 0; font-weight: 700; }
+.leaflet-popup-content .popup-sun.is-sunny { color: var(--sun-deep); }
+.leaflet-popup-content .popup-sun.is-shaded { color: var(--mist-deep); }
+.leaflet-popup-content .popup-desc { margin: 6px 0 0; }
+.leaflet-popup-content .popup-by { margin: 6px 0 0; font-size: 0.8rem; color: #5b6872; }
+.popup-actions { display: flex; gap: 12px; margin-top: 8px; }
+.popup-actions button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: #2e3a66;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.popup-actions .danger { color: #a3271f; }
 
 /* ---------- Accessibility ---------- */
 

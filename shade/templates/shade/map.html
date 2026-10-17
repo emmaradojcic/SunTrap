@@ -17,6 +17,12 @@
   <div id="map" role="region" aria-label="Map of Dublin city centre showing building shadows and outdoor spots"></div>
 
   <aside class="panel" aria-label="Sun controls">
+    <div class="account" id="account">
+      <span id="account-name"></span>
+      <button id="login-btn" class="link-btn" type="button">Log in</button>
+      <button id="logout-btn" class="link-btn" type="button" hidden>Log out</button>
+    </div>
+
     <header class="panel-head">
       <h1 class="brand">Sun Trap</h1>
       <p class="summary" id="summary" aria-live="polite">Finding the sun…</p>
@@ -58,6 +64,9 @@
       <li><span class="key key-shadow"></span>Building shadow</li>
     </ul>
 
+    <button id="add-spot" class="btn btn-add" type="button">Add a spot</button>
+    <p id="status" class="status" aria-live="polite"></p>
+
     <section class="nearby" aria-label="Sunshine near your pin">
       <p class="hint" id="nearby-hint">Tap the map to find the nearest sunshine.</p>
       <ol class="nearby-list" id="nearby-list"></ol>
@@ -66,6 +75,62 @@
 
     <p id="error" class="error" role="alert" hidden></p>
   </aside>
+
+  <div id="placing" class="placing" role="status" hidden>
+    <span id="placing-text">Click the map where the spot is.</span>
+    <button id="placing-cancel" class="btn btn-sm btn-quiet" type="button">Cancel</button>
+  </div>
+
+  <dialog id="auth-dialog" class="sheet" aria-labelledby="auth-title">
+    <form id="auth-form" novalidate>
+      <h2 id="auth-title" class="sheet-title">Log in</h2>
+      <p id="auth-note" class="sheet-note">Log in to add your own spots.</p>
+      <label class="field">Username
+        <input class="form-control" name="username" autocomplete="username" required>
+      </label>
+      <label class="field">Password
+        <input class="form-control" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="auth-hint" class="sheet-note" hidden>At least 8 characters, and not all numbers.</p>
+      <p id="auth-error" class="form-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-quiet" data-close>Cancel</button>
+        <button type="submit" class="btn btn-sun" id="auth-submit">Log in</button>
+      </div>
+      <p class="sheet-switch">
+        <button type="button" id="auth-switch" class="link-btn">New here? Create an account</button>
+      </p>
+    </form>
+  </dialog>
+
+  <dialog id="spot-dialog" class="sheet" aria-labelledby="spot-title">
+    <form id="spot-form" novalidate>
+      <h2 id="spot-title" class="sheet-title">Add a spot</h2>
+      <label class="field">Name
+        <input class="form-control" name="name" maxlength="200" required>
+      </label>
+      <label class="field">Type
+        <select class="form-select" name="category">
+          <option value="beer_garden">Beer garden</option>
+          <option value="terrace">Café terrace</option>
+          <option value="park">Park</option>
+          <option value="bench">Bench</option>
+        </select>
+      </label>
+      <label class="field">Description <span class="optional">(optional)</span>
+        <textarea class="form-control" name="description" rows="3" placeholder="What's it like? When does it get the sun?"></textarea>
+      </label>
+      <p class="sheet-note">
+        <span id="spot-where"></span>
+        <button type="button" id="spot-move" class="link-btn">Move it</button>
+      </p>
+      <p id="spot-error" class="form-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-quiet" data-close>Cancel</button>
+        <button type="submit" class="btn btn-sun" id="spot-submit">Add spot</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="{% static 'shade/js/map.js' %}"></script>

@@ -4,7 +4,9 @@ Serializers turn models into GeoJSON for the API, and check incoming data.
 GeoFeatureModelSerializer (from djangorestframework-gis) outputs each object as
 a GeoJSON Feature, which Leaflet can draw directly.
 """
+from django.contrib.auth import get_user_model, password_validation
 from django.contrib.gis.geos import Polygon
+from django.core.exceptions import ValidationError as DjangoValidationError
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -13,6 +15,8 @@ from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .models import Spot, Stroll
 from .services import metric_length
+
+User = get_user_model()
 
 # A generous box around County Dublin. Anything outside it is almost certainly
 # a mistake (swapped lat/lon is the classic one), so it is rejected.
@@ -135,3 +139,37 @@ class StrollCheckSerializer(serializers.Serializer):
 
     def validate_path(self, value):
         return validate_stroll_path(value)
+
+
+# ---------------------------------------------------------------------------
+# Accounts
+# ---------------------------------------------------------------------------
+
+class LoginSerializer(serializers.Serializer):
+    username = serializers.CharField()
+    password = serializers.CharField(trim_whitespace=False, style={"input_type": "password"})
+
+
+class RegisterSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=150)
+    password = serializers.CharField(write_only=True, trim_whitespace=False, style={"input_type": "password"})
+
+    def validate_username(self, value):
+        value = value.strip()
+        # Django's own username rules: letters, digits and @ . + - _
+        User._meta.get_field("username").run_validators(value)
+        if User.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("That username is taken.")
+        return value
+
+    def validate(self, attrs):
+        # Django's password rules from settings.AUTH_PASSWORD_VALIDATORS:
+        # at least 8 characters, not too common, not all numbers, not too like the username.
+        try:
+            password_validation.validate_password(attrs["password"], user=User(username=attrs["username"]))
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)})
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(**validated_data)

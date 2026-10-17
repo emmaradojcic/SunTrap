@@ -223,25 +223,32 @@ def shadow_features(when=None, bbox=DEFAULT_BBOX):
 
 
 def spots_with_sun(when=None, bbox=DEFAULT_BBOX):
-    """Every spot in the bounding box with an in_sun flag, as GeoJSON."""
+    """Every spot in the bounding box with an in_sun flag (and who added it), as GeoJSON."""
     sun = sun_position(when)
 
     if sun.is_up:
         sql = f"""
             WITH {SHADOWS_CTE}
-            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), {SPOT_IN_SUN_SQL}
+            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), {SPOT_IN_SUN_SQL},
+                   u.username, s.description
             FROM shade_spot s
+            LEFT JOIN auth_user u ON u.id = s.created_by_id
             WHERE {IN_BBOX_SQL}
         """
     else:
         sql = f"""
-            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), FALSE
+            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), FALSE,
+                   u.username, s.description
             FROM shade_spot s
+            LEFT JOIN auth_user u ON u.id = s.created_by_id
             WHERE {IN_BBOX_SQL}
         """
 
     rows = _fetch(sql, _query_params(sun, bbox))
-    features = [_spot_feature(*row[:5], in_sun=row[5]) for row in rows]
+    features = [
+        _spot_feature(*row[:5], in_sun=row[5], created_by=row[6], description=row[7])
+        for row in rows
+    ]
     return {
         "type": "FeatureCollection",
         "sun": sun.as_dict(),
