@@ -1,0 +1,73 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sun Trap</title>
+  <meta name="description" content="Find the sunny spots in Dublin city centre, at any time of day.">
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+  <link rel="stylesheet" href="{% static 'shade/css/map.css' %}">
+</head>
+<body>
+  <div id="map" role="region" aria-label="Map of Dublin city centre showing building shadows and outdoor spots"></div>
+
+  <aside class="panel" aria-label="Sun controls">
+    <header class="panel-head">
+      <h1 class="brand">Sun Trap</h1>
+      <p class="summary" id="summary" aria-live="polite">Finding the sun…</p>
+    </header>
+
+    <section class="when" aria-label="Date and time">
+      <div class="clock-row">
+        <output id="clock" class="clock" for="time">12:00</output>
+        <button id="play" class="btn btn-sun" type="button" aria-pressed="false">Play the day</button>
+      </div>
+
+      <label for="time" class="visually-hidden">Time of day</label>
+      <input id="time" class="daylight" type="range" min="300" max="1320" step="5" value="720">
+      <div class="track-labels" aria-hidden="true">
+        <span id="sunrise"></span>
+        <span id="sunset"></span>
+      </div>
+
+      <div class="date-row">
+        <label for="date" class="visually-hidden">Date</label>
+        <input id="date" class="form-control form-control-sm" type="date">
+        <button id="now" class="btn btn-sm btn-quiet" type="button">Now</button>
+        <button id="midsummer" class="btn btn-sm btn-quiet" type="button">Midsummer</button>
+      </div>
+
+      <p class="sun-line" id="sun-line"></p>
+    </section>
+
+    <section class="filters" aria-label="Show on map">
+      <button class="chip" type="button" data-category="beer_garden" aria-pressed="true">Beer gardens</button>
+      <button class="chip" type="button" data-category="terrace" aria-pressed="true">Café terraces</button>
+      <button class="chip" type="button" data-category="park" aria-pressed="true">Parks</button>
+      <button class="chip" type="button" data-category="bench" aria-pressed="true">Benches</button>
+    </section>
+
+    <ul class="legend" aria-label="Map key">
+      <li><span class="key key-sun"></span>In the sun</li>
+      <li><span class="key key-shade"></span>In the shade</li>
+      <li><span class="key key-shadow"></span>Building shadow</li>
+    </ul>
+
+    <section class="nearby" aria-label="Sunshine near your pin">
+      <p class="hint" id="nearby-hint">Tap the map to find the nearest sunshine.</p>
+      <ol class="nearby-list" id="nearby-list"></ol>
+      <button id="clear-pin" class="btn btn-sm btn-quiet" type="button" hidden>Clear pin</button>
+    </section>
+
+    <p id="error" class="error" role="alert" hidden></p>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="{% static 'shade/js/map.js' %}"></script>
+</body>
+</html>

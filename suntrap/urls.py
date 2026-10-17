@@ -1,8 +1,11 @@
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
+    # The map page. It loads all of its data from the API with JavaScript.
+    path("", TemplateView.as_view(template_name="shade/map.html"), name="map"),
     path("admin/", admin.site.urls),
     # API documentation (OpenAPI schema + interactive Swagger page)
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
