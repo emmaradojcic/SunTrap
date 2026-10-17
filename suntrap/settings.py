@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_gis",
     "shade",
+    "drf_spectacular",
 ]
 
 MIDDLEWARE = [
@@ -119,7 +120,6 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 
-
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
@@ -127,4 +127,23 @@ MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
+}
+
+# --- Django REST Framework ---
+REST_FRAMEWORK = {
+    # Anyone can read; you must be logged in to create, edit or delete.
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticatedOrReadOnly",
+    ],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+# --- API documentation (Swagger / OpenAPI) ---
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Sun Trap API",
+    "DESCRIPTION": "Find sunny spots in Dublin city centre. Shadows are calculated from OpenStreetMap building footprints and the sun's position.",
+    "VERSION": "1.0.0",
 }
