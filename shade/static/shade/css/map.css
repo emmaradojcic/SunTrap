@@ -297,9 +297,14 @@ body {
   cursor: pointer;
 }
 
-.btn-add {
-  width: 100%;
+.actions {
+  display: flex;
+  gap: 8px;
   margin-top: 14px;
+}
+
+.btn-add {
+  flex: 1;
   border: 2px dashed var(--sun);
   background: transparent;
   color: var(--granite);
@@ -315,6 +320,85 @@ body {
   color: var(--granite-soft);
 }
 .status:empty { display: none; }
+
+/* ---------- Sunny Stroll ---------- */
+
+.stroll {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(242, 183, 5, 0.12);
+}
+.stroll-percent {
+  margin: 0;
+  font-weight: 700;
+}
+.stroll-percent span {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1;
+  margin-right: 4px;
+}
+/* Sunny part of the walk in yellow, shaded part in the shadow colour */
+.stroll-bar {
+  height: 10px;
+  margin: 10px 0 8px;
+  border-radius: 5px;
+  background: var(--shade);
+  overflow: hidden;
+}
+.stroll-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--sun);
+  transition: width 0.4s ease;
+}
+.stroll-detail {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+  color: var(--granite-soft);
+}
+.stroll-save {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.stroll-save .form-control {
+  flex: 1;
+  min-width: 0;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.saved { margin-top: 14px; }
+.mini-title {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+.saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.saved-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--limestone-edge);
+}
+.saved-list .danger { color: var(--error); font-size: 0.85rem; }
+
+@media (prefers-color-scheme: dark) {
+  .stroll-save .form-control { background: #111820; color: var(--granite); border-color: var(--limestone-edge); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stroll-bar span { transition: none; }
+}
 
 /* Banner while choosing a spot's location on the map */
 .placing {
@@ -337,6 +421,7 @@ body {
 .placing[hidden] { display: none; }
 .placing .btn-quiet { color: var(--limestone); border-color: rgba(255, 255, 255, 0.35); }
 #map.is-placing, #map.is-placing .leaflet-interactive { cursor: crosshair; }
+.placing .btn-sun { color: #2b2100; }
 
 /* Pop-up forms */
 .sheet {

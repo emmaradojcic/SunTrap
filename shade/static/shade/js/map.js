@@ -7,6 +7,8 @@
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
  *   /api/spots/                add, edit and delete your own spots
+ *   /api/strolls/check/        how much of a drawn route is in the sun
+ *   /api/strolls/              save, list and delete your strolls
  *   /api/auth/...              who's logged in, log in, log out, create account
  */
 (function () {
@@ -39,6 +41,8 @@
     user: { authenticated: false, username: null, is_staff: false },
     placing: null,       // function to call with the clicked location while placing a spot
     draft: null,         // the spot being added or edited: { id, latlng }
+    drawing: null,       // points clicked so far while drawing a stroll, or null
+    stroll: null,        // the finished route as [[lon, lat], ...], or null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -80,6 +84,7 @@
   const spotLayer = L.layerGroup().addTo(map);
   const pinLayer = L.layerGroup().addTo(map);
   const draftLayer = L.layerGroup().addTo(map);
+  const strollLayer = L.layerGroup().addTo(map);
 
   // ---------- Talking to the API ----------
 
@@ -170,6 +175,7 @@
       showSun(spots.sun, spots.summary);
       showError(null);
       if (state.pin) findNearby();
+      if (state.stroll) checkStroll();
     } catch (err) {
       if (err.name !== "AbortError") showError(err.message);
     }
@@ -203,6 +209,9 @@
       }).bindPopup(popupHtml(feature));
 
       marker.feature = feature;
+      // Clicks on a dot also reach the map underneath. Note the time so the map
+      // knows this click was meant for the spot, not for dropping a pin.
+      marker.on("click", () => { state.spotClickedAt = Date.now(); });
       marker.addTo(spotLayer);
       state.markers.set(feature.id, marker);
     }
@@ -412,18 +421,25 @@
 
   map.on("moveend", refreshSoon);
   map.on("click", (e) => {
+    if (state.drawing) {
+      addStrollPoint(e.latlng);
+      return;
+    }
     if (state.placing) {
       const done = state.placing;
       stopPlacing();
       done(e.latlng);
       return;
     }
+    if (Date.now() - (state.spotClickedAt || 0) < 100) return;   // that click opened a spot's popup
     state.pin = e.latlng;
     findNearby();
   });
 
   // Edit and Delete buttons live inside popups, so wire them up when a popup opens.
   map.on("popupopen", (e) => {
+    // While placing a spot or drawing a route, clicks are for the map, not for popups.
+    if (state.drawing || state.placing) { map.closePopup(); return; }
     const node = e.popup.getElement();
     node.querySelectorAll("[data-action]").forEach((button) => {
       const marker = state.markers.get(Number(button.dataset.id));
@@ -441,6 +457,7 @@
   const authDialog = $("auth-dialog");
   let authMode = "login";
   let afterLogin = null;
+  let loginNote = "Log in to add your own spots.";
 
   async function loadUser() {
     try {
@@ -455,12 +472,13 @@
     $("login-btn").hidden = u.authenticated;
     $("logout-btn").hidden = !u.authenticated;
     drawSpots();   // popups show Edit and Delete only on spots you can change
+    loadSavedStrolls();
   }
 
   function openAuth(note, then) {
     afterLogin = then || null;
+    loginNote = note || "Log in to add your own spots.";
     setAuthMode("login");
-    $("auth-note").textContent = note || "Log in to add your own spots.";
     $("auth-form").reset();
     authDialog.showModal();
   }
@@ -471,6 +489,7 @@
     $("auth-title").textContent = isLogin ? "Log in" : "Create an account";
     $("auth-submit").textContent = isLogin ? "Log in" : "Create account";
     $("auth-switch").textContent = isLogin ? "New here? Create an account" : "Already have an account? Log in";
+    $("auth-note").textContent = isLogin ? loginNote : "Create an account to add and edit your own spots.";
     $("auth-hint").hidden = isLogin;
     $("auth-form").password.autocomplete = isLogin ? "current-password" : "new-password";
     $("auth-error").textContent = "";
@@ -515,6 +534,7 @@
   const spotDialog = $("spot-dialog");
 
   function startPlacing(text, onPlace) {
+    if (state.drawing) { stopDrawing(); strollLayer.clearLayers(); }
     stopPlaying();
     map.closePopup();
     state.placing = onPlace;
@@ -641,6 +661,191 @@
 
   function setStatus(message) {
     $("status").textContent = message;
+  }
+
+  // ---------- Sunny Stroll: draw a route and see how much of it is sunny ----------
+
+  function startDrawing() {
+    stopPlaying();
+    stopPlacing();
+    clearStroll();
+    map.closePopup();
+    state.drawing = [];
+    map.doubleClickZoom.disable();   // so quick clicks add points instead of zooming
+    $("map").classList.add("is-placing");
+    $("drawing").hidden = false;
+    updateDrawing();
+  }
+
+  function addStrollPoint(latlng) {
+    state.drawing.push(latlng);
+    updateDrawing();
+  }
+
+  function updateDrawing() {
+    strollLayer.clearLayers();
+    const points = state.drawing;
+    if (points.length > 1) {
+      L.polyline(points, { color: "#2f3b44", weight: 4, dashArray: "6 6", interactive: false }).addTo(strollLayer);
+    }
+    points.forEach((p) =>
+      L.circleMarker(p, { radius: 5, weight: 2, color: "#2f3b44", fillColor: "#fff", fillOpacity: 1, interactive: false })
+        .addTo(strollLayer)
+    );
+    $("drawing-text").textContent = points.length < 2
+      ? "Click along your route. Add at least two points."
+      : `${points.length} points. Keep clicking, or finish.`;
+    $("drawing-finish").disabled = points.length < 2;
+    $("drawing-undo").disabled = points.length === 0;
+  }
+
+  function stopDrawing() {
+    state.drawing = null;
+    map.doubleClickZoom.enable();
+    $("map").classList.remove("is-placing");
+    $("drawing").hidden = true;
+  }
+
+  function finishDrawing() {
+    const points = state.drawing;
+    if (!points || points.length < 2) return;
+    stopDrawing();
+    showStroll(points.map((p) => [+p.lng.toFixed(6), +p.lat.toFixed(6)]));
+  }
+
+  function showStroll(coordinates, name) {
+    state.stroll = coordinates;
+    $("stroll-name").value = name || "";
+    $("stroll-save").hidden = Boolean(name);   // a stroll that's already saved doesn't need saving again
+    checkStroll();
+  }
+
+  async function checkStroll() {
+    const result = await send(
+      "POST",
+      `/api/strolls/check/?at=${encodeURIComponent(atParam())}`,
+      { path: { type: "LineString", coordinates: state.stroll } }
+    );
+    if (!state.stroll) return;   // cleared while we were waiting
+    if (!result.ok) {
+      showError(errorText(result));
+      clearStroll();
+      return;
+    }
+    drawStroll(result.data);
+  }
+
+  function drawStroll(data) {
+    strollLayer.clearLayers();
+    const route = state.stroll.map(([lon, lat]) => [lat, lon]);
+    // A dark edge under a yellow line, then the shaded stretches drawn over it in the shadow colour.
+    L.polyline(route, { color: "#2f3b44", weight: 9, opacity: 0.55, interactive: false }).addTo(strollLayer);
+    L.polyline(route, { color: "#f2b705", weight: 5, interactive: false }).addTo(strollLayer);
+    if (data.shaded_geometry) {
+      L.geoJSON(data.shaded_geometry, { style: { color: "#2e3a66", weight: 5 }, interactive: false }).addTo(strollLayer);
+    }
+
+    $("stroll").hidden = false;
+    $("stroll-percent").textContent = `${data.sunny_percent}%`;
+    $("stroll-bar-fill").style.width = `${data.sunny_percent}%`;
+    $("stroll-detail").textContent = data.sun.is_up
+      ? `${formatDistance(data.length_m)} walk at ${hhmm(state.minutes)}: ` +
+        `${formatDistance(data.sunny_m)} in the sun, ${formatDistance(data.shaded_m)} in shade.`
+      : `${formatDistance(data.length_m)} walk. The sun is down at ${hhmm(state.minutes)}.`;
+  }
+
+  function clearStroll() {
+    state.stroll = null;
+    strollLayer.clearLayers();
+    $("stroll").hidden = true;
+  }
+
+  async function saveStroll() {
+    if (!state.stroll) return;
+    const name = $("stroll-name").value.trim() || `Stroll on ${state.date}`;
+    const result = await send("POST", "/api/strolls/", {
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: state.stroll },
+      properties: { name },
+    });
+    if (!result.ok) {
+      showError(errorText(result));
+      return;
+    }
+    $("stroll-save").hidden = true;
+    $("stroll-name").value = name;
+    setStatus(`Saved ${name}.`);
+    loadSavedStrolls();
+  }
+
+  async function loadSavedStrolls() {
+    const list = $("saved-list");
+    if (!state.user.authenticated) {
+      $("saved").hidden = true;
+      list.replaceChildren();
+      return;
+    }
+    let data;
+    try {
+      data = await getJSON("/api/strolls/");
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    list.replaceChildren();
+    $("saved").hidden = data.features.length === 0;
+    for (const f of data.features) {
+      const item = document.createElement("li");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "link-btn";
+      open.textContent = f.properties.name;
+      open.addEventListener("click", () => {
+        stopDrawing();
+        showStroll(f.geometry.coordinates, f.properties.name);
+        const bounds = L.latLngBounds(f.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
+        map.fitBounds(bounds, { padding: [60, 60], animate: !reducedMotion });
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "link-btn danger";
+      remove.textContent = "Delete";
+      remove.setAttribute("aria-label", `Delete ${f.properties.name}`);
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(`Delete ${f.properties.name}? This can't be undone.`)) return;
+        const result = await send("DELETE", `/api/strolls/${f.id}/`);
+        if (!result.ok) { showError(errorText(result)); return; }
+        setStatus(`Deleted ${f.properties.name}.`);
+        loadSavedStrolls();
+      });
+      const meta = document.createElement("span");
+      meta.className = "distance";
+      meta.textContent = formatDistance(f.properties.length_m);
+      const left = document.createElement("span");
+      left.append(open, " ", meta);
+      item.append(left, remove);
+      list.append(item);
+    }
+  }
+
+  $("plan-stroll").addEventListener("click", startDrawing);
+  $("drawing-finish").addEventListener("click", finishDrawing);
+  $("drawing-undo").addEventListener("click", () => { state.drawing.pop(); updateDrawing(); });
+  $("drawing-cancel").addEventListener("click", () => { stopDrawing(); strollLayer.clearLayers(); });
+  $("stroll-clear").addEventListener("click", clearStroll);
+  $("stroll-save").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (state.user.authenticated) saveStroll();
+    else openAuth("Log in to save your stroll.", saveStroll);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!state.drawing) return;
+    if (e.key === "Escape") { stopDrawing(); strollLayer.clearLayers(); }
+    if (e.key === "Enter") finishDrawing();
+  });
+
+  function formatDistance(metres) {
+    return metres >= 1000 ? `${(metres / 1000).toFixed(1)}km` : `${Math.round(metres)}m`;
   }
 
   // ---------- Small helpers ----------

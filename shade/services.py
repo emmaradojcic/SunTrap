@@ -318,7 +318,8 @@ def stroll_sunshine(path, when=None):
                 WHERE ST_Intersects(sh.geom, r.g)
             )
             SELECT COALESCE(ST_Length(ST_Intersection(r.g, shade.g)), 0),
-                   ST_AsGeoJSON(ST_Transform(ST_Intersection(r.g, shade.g), 4326), 6)
+                   -- keep only the line parts (a route that just touches a shadow gives a point)
+                   ST_AsGeoJSON(ST_Transform(ST_CollectionExtract(ST_Intersection(r.g, shade.g), 2), 4326), 6)
             FROM route r, shade
         """
         shaded_m, geometry = _fetch(sql, params)[0]

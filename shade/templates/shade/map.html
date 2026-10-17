@@ -64,8 +64,28 @@
       <li><span class="key key-shadow"></span>Building shadow</li>
     </ul>
 
-    <button id="add-spot" class="btn btn-add" type="button">Add a spot</button>
+    <div class="actions">
+      <button id="add-spot" class="btn btn-add" type="button">Add a spot</button>
+      <button id="plan-stroll" class="btn btn-add" type="button">Plan a stroll</button>
+    </div>
     <p id="status" class="status" aria-live="polite"></p>
+
+    <section class="stroll" id="stroll" aria-label="Your stroll" hidden>
+      <p class="stroll-percent"><span id="stroll-percent">0%</span> in the sun</p>
+      <div class="stroll-bar" aria-hidden="true"><span id="stroll-bar-fill"></span></div>
+      <p class="stroll-detail" id="stroll-detail"></p>
+      <form id="stroll-save" class="stroll-save" novalidate>
+        <label for="stroll-name" class="visually-hidden">Stroll name</label>
+        <input id="stroll-name" class="form-control form-control-sm" maxlength="200" placeholder="Name this stroll">
+        <button id="stroll-save-btn" class="btn btn-sm btn-sun" type="submit">Save stroll</button>
+      </form>
+      <button id="stroll-clear" class="btn btn-sm btn-quiet" type="button">Clear route</button>
+    </section>
+
+    <section class="saved" id="saved" aria-labelledby="saved-title" hidden>
+      <h2 class="mini-title" id="saved-title">Your strolls</h2>
+      <ul class="saved-list" id="saved-list"></ul>
+    </section>
 
     <section class="nearby" aria-label="Sunshine near your pin">
       <p class="hint" id="nearby-hint">Tap the map to find the nearest sunshine.</p>
@@ -81,6 +101,13 @@
     <button id="placing-cancel" class="btn btn-sm btn-quiet" type="button">Cancel</button>
   </div>
 
+  <div id="drawing" class="placing" role="status" hidden>
+    <span id="drawing-text">Click along your route.</span>
+    <button id="drawing-undo" class="btn btn-sm btn-quiet" type="button">Undo</button>
+    <button id="drawing-finish" class="btn btn-sm btn-sun" type="button">Finish</button>
+    <button id="drawing-cancel" class="btn btn-sm btn-quiet" type="button">Cancel</button>
+  </div>
+
   <dialog id="auth-dialog" class="sheet" aria-labelledby="auth-title">
     <form id="auth-form" novalidate>
       <h2 id="auth-title" class="sheet-title">Log in</h2>
@@ -91,7 +118,7 @@
       <label class="field">Password
         <input class="form-control" name="password" type="password" autocomplete="current-password" required>
       </label>
-      <p id="auth-hint" class="sheet-note" hidden>At least 8 characters, and not all numbers.</p>
+      <p id="auth-hint" class="sheet-note" hidden>At least 8 characters, not all numbers, and not a common password.</p>
       <p id="auth-error" class="form-error" role="alert"></p>
       <div class="sheet-actions">
         <button type="button" class="btn btn-quiet" data-close>Cancel</button>
