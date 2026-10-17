@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgis/postgis:16-3.4
+    # PostgreSQL 16 + PostGIS 3.5 + pgRouting 3.8, published by the pgRouting project
+    image: pgrouting/pgrouting:16-3.5-3.8
     container_name: suntrap_db
     env_file: .env
     environment:

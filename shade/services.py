@@ -27,7 +27,8 @@ from zoneinfo import ZoneInfo
 
 from astral import Observer
 from astral.sun import azimuth, elevation, sun as sun_events
-from django.db import connection
+from django.contrib.gis.geos import LineString
+from django.db import connection, transaction
 
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")
 
@@ -334,3 +335,138 @@ def stroll_sunshine(path, when=None):
         "sunny_percent": round(100 * (length_m - shaded_m) / length_m) if length_m else 0,
         "shaded_geometry": shaded_geometry,
     }
+
+
+# ---------------------------------------------------------------------------
+# Walking directions with pgRouting
+# ---------------------------------------------------------------------------
+
+# For the sunniest route, every metre in shadow costs this many extra metres,
+# so a shaded metre "feels" three times as long and the route detours along
+# sunny streets when the detour is short enough to be worth it.
+SHADE_PENALTY = 2.0
+SNAP_LIMIT_M = 250             # how far a clicked point can be from the nearest street
+ROUTE_MARGIN_DEG = 0.004       # roughly 300-400m of extra streets around the route's area
+MAX_STRAIGHT_LINE_M = 6000     # stops someone asking for a route across the county
+ROUTE_MODES = ("quickest", "sunniest")
+
+
+class RoutingError(Exception):
+    """A routing problem we can explain to the user (shown as a 400 error)."""
+
+
+def _nearest_junction(cursor, lon, lat):
+    """
+    Snap a clicked point to the network: find the nearest walkway (the <->
+    operator uses the spatial index) and take whichever of its two ends is closer.
+    """
+    cursor.execute(
+        """
+        WITH p AS (SELECT ST_SetSRID(ST_MakePoint(%s, %s), 4326) AS g)
+        SELECT CASE WHEN ST_Distance(ST_StartPoint(w.geom), p.g) <= ST_Distance(ST_EndPoint(w.geom), p.g)
+                    THEN w.source ELSE w.target END,
+               ST_Distance(w.geom::geography, p.g::geography)
+        FROM shade_walkway w, p
+        ORDER BY w.geom <-> p.g
+        LIMIT 1
+        """,
+        [lon, lat],
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise RoutingError("The walking network hasn't been imported yet. Run: python manage.py import_osm")
+    if row[1] > SNAP_LIMIT_M:
+        raise RoutingError("That point is too far from any street on the map. Routes work around the city centre.")
+    return row[0]
+
+
+def _edges_sql(bbox, use_shade):
+    """
+    The SQL pgRouting runs to get the network. pgRouting needs it as text, so the
+    numbers are written in directly. They are floats we calculated ourselves,
+    never text typed by a user, so there is no SQL injection risk.
+
+    cost is what Dijkstra minimises: plain length for the quickest route, or
+    length plus a penalty for the shaded part for the sunniest route.
+    """
+    west, south, east, north = (float(v) for v in bbox)
+    envelope = f"ST_MakeEnvelope({west!r}, {south!r}, {east!r}, {north!r}, 4326)"
+    if not use_shade:
+        return f"SELECT id, source, target, length_m AS cost FROM shade_walkway WHERE geom && {envelope}"
+    return f"""
+        SELECT w.id, w.source, w.target,
+               w.length_m + {SHADE_PENALTY!r} * LEAST(w.length_m, COALESCE((
+                   SELECT SUM(ST_Length(ST_Intersection(ST_Transform(w.geom, {IRISH_GRID_SRID}), rs.geom)))
+                   FROM route_shadows rs
+                   WHERE ST_Intersects(rs.geom, ST_Transform(w.geom, {IRISH_GRID_SRID}))
+               ), 0)) AS cost
+        FROM shade_walkway w
+        WHERE w.geom && {envelope}
+    """
+
+
+def walking_route(waypoints, mode="quickest", when=None):
+    """
+    Walking directions through waypoints [(lon, lat), ...] along real streets.
+
+    Each leg between two waypoints is found with pgr_dijkstra. The result is one
+    LineString plus the same sunshine numbers as a stroll.
+    """
+    if mode not in ROUTE_MODES:
+        raise RoutingError(f"mode must be one of: {', '.join(ROUTE_MODES)}.")
+    if not 2 <= len(waypoints) <= 10:
+        raise RoutingError("A route needs between 2 and 10 points.")
+
+    straight = LineString(waypoints, srid=4326)
+    if metric_length(straight) > MAX_STRAIGHT_LINE_M:
+        raise RoutingError("Those points are too far apart for a walk. Keep it under about 6km.")
+
+    sun = sun_position(when)
+    use_shade = mode == "sunniest" and sun.is_up
+    west, south, east, north = straight.extent
+    bbox = (west - ROUTE_MARGIN_DEG, south - ROUTE_MARGIN_DEG, east + ROUTE_MARGIN_DEG, north + ROUTE_MARGIN_DEG)
+
+    coords = [tuple(waypoints[0])]
+    with transaction.atomic(), connection.cursor() as cursor:
+        if use_shade:
+            # Work out this moment's shadows once, into a temporary table with its
+            # own spatial index, so pgRouting can check every street against them quickly.
+            cursor.execute(
+                f"CREATE TEMP TABLE route_shadows ON COMMIT DROP AS WITH {SHADOWS_CTE} SELECT geom FROM shadows",
+                _query_params(sun, bbox),
+            )
+            cursor.execute("CREATE INDEX ON route_shadows USING gist (geom); ANALYZE route_shadows;")
+
+        edges_sql = _edges_sql(bbox, use_shade)
+        junctions = [_nearest_junction(cursor, lon, lat) for lon, lat in waypoints]
+
+        for start, end in zip(junctions, junctions[1:]):
+            if start == end:
+                continue
+            cursor.execute(
+                """
+                SELECT ST_AsGeoJSON(CASE WHEN w.source = d.node THEN w.geom ELSE ST_Reverse(w.geom) END, 7)
+                FROM pgr_dijkstra(%s, %s::bigint, %s::bigint, directed => false) d
+                JOIN shade_walkway w ON w.id = d.edge
+                ORDER BY d.path_seq
+                """,
+                [edges_sql, start, end],
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                raise RoutingError("Couldn't find a walking route between those points. Try points closer to a street.")
+            for (geometry,) in rows:
+                for point in json.loads(geometry)["coordinates"]:
+                    point = tuple(point)
+                    if point != coords[-1]:
+                        coords.append(point)
+
+    end_point = tuple(waypoints[-1])
+    if end_point != coords[-1]:
+        coords.append(end_point)   # a short final step from the street to where you clicked
+
+    path = LineString(coords, srid=4326)
+    result = {"mode": mode, "route": json.loads(path.geojson), **stroll_sunshine(path, when)}
+    if mode == "sunniest" and not sun.is_up:
+        result["note"] = "The sun is down, so the sunniest route is the same as the quickest."
+    return result

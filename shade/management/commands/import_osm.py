@@ -1,5 +1,5 @@
 """
-Import building footprints and outdoor spots for Dublin city centre
+Import building footprints, outdoor spots and the walking network for Dublin city centre
 from OpenStreetMap, using the Overpass API.
 
 Usage:
@@ -16,11 +16,11 @@ from pathlib import Path
 
 import requests
 from django.conf import settings
-from django.contrib.gis.geos import GEOSException, Point, Polygon
+from django.contrib.gis.geos import GEOSException, LineString, Point, Polygon
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 
-from shade.models import Building, Spot
+from shade.models import Building, Spot, Walkway
 
 # The main Overpass server is often busy, so fall back to public mirrors
 OVERPASS_URLS = [
@@ -54,6 +54,20 @@ SPOTS_QUERY = """
 );
 out tags center;
 """
+
+
+# Streets and paths people can walk on. Motorways and anything marked
+# foot=no or private are left out.
+WALKWAYS_QUERY = """
+[out:json][timeout:180];
+way["highway"~"^(footway|pedestrian|path|steps|living_street|residential|service|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|cycleway|track|corridor)$"]
+   ["foot"!~"^(no|private)$"]["access"!~"^(no|private)$"]({s},{w},{n},{e});
+out body geom;
+"""
+
+# The walking network reaches a little past the building area, so routes
+# that start near the edge still have streets to follow.
+NETWORK_MARGIN_DEG = 0.002
 
 
 def parse_number(value):
@@ -137,16 +151,18 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         buildings_data = self.fetch("osm_buildings", BUILDINGS_QUERY, options["refresh"])
         spots_data = self.fetch("osm_spots", SPOTS_QUERY, options["refresh"])
+        walkways_data = self.fetch("osm_walkways", WALKWAYS_QUERY, options["refresh"], margin=NETWORK_MARGIN_DEG)
 
         with transaction.atomic():
             if options["clear"]:
                 self.clear_imported()
             self.import_buildings(buildings_data)
             self.import_spots(spots_data)
+            self.import_walkways(walkways_data)
 
         self.stdout.write(self.style.SUCCESS("Import finished."))
 
-    def fetch(self, name, query, refresh):
+    def fetch(self, name, query, refresh, margin=0.0):
         """Download from Overpass, or reuse the cached copy so the demo works offline."""
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         path = CACHE_DIR / f"{name}.json"
@@ -156,7 +172,7 @@ class Command(BaseCommand):
             return json.loads(path.read_text(encoding="utf-8"))
 
         south, west, north, east = BBOX
-        body = {"data": query.format(s=south, w=west, n=north, e=east)}
+        body = {"data": query.format(s=south - margin, w=west - margin, n=north + margin, e=east + margin)}
         errors = []
 
         for url in OVERPASS_URLS:
@@ -248,3 +264,48 @@ class Command(BaseCommand):
 
         self.stdout.write(f"Spots: {imported} imported, {skipped} skipped (no name or location).")
         self.stdout.write("  " + ", ".join(f"{count} {cat}" for cat, count in categories.items()))
+
+    def import_walkways(self, data):
+        """
+        Turn OSM streets into a routing network.
+
+        An OSM way often runs through several junctions, but routing needs one
+        edge per stretch between junctions. So each way is cut wherever one of its
+        nodes is shared with another way. Each piece records the OSM node IDs at
+        its two ends as `source` and `target`, which is the format pgRouting expects.
+        """
+        ways = [
+            e for e in data.get("elements", [])
+            if e.get("type") == "way" and len(e.get("nodes", [])) >= 2
+            and len(e.get("nodes", [])) == len(e.get("geometry", []))
+        ]
+        uses = Counter(node for way in ways for node in way["nodes"])
+
+        edges = []
+        for way in ways:
+            nodes, points = way["nodes"], way["geometry"]
+            tags = way.get("tags", {})
+            start = 0
+            for i in range(1, len(nodes)):
+                is_junction = uses[nodes[i]] > 1
+                if is_junction or i == len(nodes) - 1:
+                    coords = [(p["lon"], p["lat"]) for p in points[start:i + 1]]
+                    if len(set(coords)) >= 2:
+                        edges.append(Walkway(
+                            osm_id=way["id"],
+                            name=tags.get("name", "")[:200],
+                            highway=tags.get("highway", "")[:40],
+                            geom=LineString(coords, srid=4326),
+                            source=nodes[start],
+                            target=nodes[i],
+                        ))
+                    start = i
+
+        Walkway.objects.all().delete()
+        Walkway.objects.bulk_create(edges, batch_size=2000)
+        # Lengths in metres, measured in Irish Transverse Mercator
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE shade_walkway SET length_m = ST_Length(ST_Transform(geom, 2157))")
+
+        junctions = len({e.source for e in edges} | {e.target for e in edges})
+        self.stdout.write(f"Walking network: {len(edges)} street sections between {junctions} junctions.")

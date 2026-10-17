@@ -64,3 +64,22 @@ class Stroll(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Walkway(models.Model):
+    """
+    One stretch of walkable street or path between two junctions, from OpenStreetMap.
+    Together they form the network that pgRouting finds routes on: each walkway
+    joins junction `source` to junction `target` (OSM node IDs).
+    """
+
+    osm_id = models.BigIntegerField(help_text="The OSM way this stretch was cut from")
+    name = models.CharField(max_length=200, blank=True)
+    highway = models.CharField(max_length=40, help_text="OSM highway type, e.g. footway or residential")
+    geom = models.LineStringField(srid=4326)
+    source = models.BigIntegerField(db_index=True)
+    target = models.BigIntegerField(db_index=True)
+    length_m = models.FloatField(default=0)
+
+    def __str__(self):
+        return self.name or f"{self.highway} {self.osm_id}"

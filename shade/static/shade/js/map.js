@@ -7,7 +7,8 @@
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
  *   /api/spots/                add, edit and delete your own spots
- *   /api/strolls/check/        how much of a drawn route is in the sun
+ *   /api/route/                walking directions along real streets, quickest or sunniest
+ *   /api/strolls/check/        how much of a saved route is in the sun
  *   /api/strolls/              save, list and delete your strolls
  *   /api/auth/...              who's logged in, log in, log out, create account
  */
@@ -42,7 +43,7 @@
     placing: null,       // function to call with the clicked location while placing a spot
     draft: null,         // the spot being added or edited: { id, latlng }
     drawing: null,       // points clicked so far while drawing a stroll, or null
-    stroll: null,        // the finished route as [[lon, lat], ...], or null
+    stroll: null,        // the current route, planned or saved (see Sunny Stroll below)
   };
 
   const $ = (id) => document.getElementById(id);
@@ -175,7 +176,7 @@
       showSun(spots.sun, spots.summary);
       showError(null);
       if (state.pin) findNearby();
-      if (state.stroll) checkStroll();
+      refreshStroll();
     } catch (err) {
       if (err.name !== "AbortError") showError(err.message);
     }
@@ -663,7 +664,15 @@
     $("status").textContent = message;
   }
 
-  // ---------- Sunny Stroll: draw a route and see how much of it is sunny ----------
+  // ---------- Sunny Stroll: walking directions that prefer the sun ----------
+  //
+  // Click a start, any stops, and a destination. pgRouting finds two routes
+  // along real streets: the quickest, and the sunniest for the chosen time.
+  // state.stroll is either
+  //   { kind: "planned", waypoints, mode, results: { quickest, sunniest } }  or
+  //   { kind: "saved", path, name, result }                                  (a saved stroll, fixed path)
+
+  let routeRequest = 0;   // lets us ignore answers to out-of-date requests
 
   function startDrawing() {
     stopPlaying();
@@ -678,29 +687,51 @@
   }
 
   function addStrollPoint(latlng) {
+    if (state.drawing.length >= 10) return;
     state.drawing.push(latlng);
     updateDrawing();
   }
 
-  function updateDrawing() {
-    strollLayer.clearLayers();
+  async function updateDrawing() {
     const points = state.drawing;
-    if (points.length > 1) {
-      L.polyline(points, { color: "#2f3b44", weight: 4, dashArray: "6 6", interactive: false }).addTo(strollLayer);
-    }
-    points.forEach((p) =>
-      L.circleMarker(p, { radius: 5, weight: 2, color: "#2f3b44", fillColor: "#fff", fillOpacity: 1, interactive: false })
-        .addTo(strollLayer)
-    );
-    $("drawing-text").textContent = points.length < 2
-      ? "Click along your route. Add at least two points."
-      : `${points.length} points. Keep clicking, or finish.`;
+    $("drawing-text").textContent =
+      points.length === 0 ? "Click where you'll start walking."
+      : points.length === 1 ? "Now click where you're going."
+      : `${points.length - 2 === 0 ? "Add stops" : `${points.length - 2} stop${points.length > 3 ? "s" : ""}. Add more`} or finish.`;
     $("drawing-finish").disabled = points.length < 2;
     $("drawing-undo").disabled = points.length === 0;
+
+    strollLayer.clearLayers();
+    drawWaypoints(points);
+    if (points.length < 2) return;
+
+    // Live preview along real streets while you click
+    const request = ++routeRequest;
+    const waypoints = points.map((p) => [p.lng, p.lat]);
+    try {
+      const data = await getJSON(routeUrl(waypoints, "quickest"));
+      if (request !== routeRequest || !state.drawing) return;
+      const line = data.route.coordinates.map(([lon, lat]) => [lat, lon]);
+      L.polyline(line, { color: "#2f3b44", weight: 4, dashArray: "6 6", interactive: false }).addTo(strollLayer);
+      showError(null);
+    } catch (err) {
+      if (request === routeRequest) showError(err.message);
+    }
+  }
+
+  function drawWaypoints(points) {
+    points.forEach((p, i) => {
+      const isEnd = i === 0 || i === points.length - 1;
+      L.circleMarker(p, {
+        radius: isEnd ? 7 : 5, weight: 3, color: "#2f3b44",
+        fillColor: i === 0 ? "#f2b705" : "#fff", fillOpacity: 1, interactive: false,
+      }).addTo(strollLayer);
+    });
   }
 
   function stopDrawing() {
     state.drawing = null;
+    routeRequest++;
     map.doubleClickZoom.enable();
     $("map").classList.remove("is-placing");
     $("drawing").hidden = true;
@@ -710,40 +741,95 @@
     const points = state.drawing;
     if (!points || points.length < 2) return;
     stopDrawing();
-    showStroll(points.map((p) => [+p.lng.toFixed(6), +p.lat.toFixed(6)]));
+    state.stroll = {
+      kind: "planned",
+      waypoints: points.map((p) => [+p.lng.toFixed(6), +p.lat.toFixed(6)]),
+      mode: "sunniest",
+      results: {},
+    };
+    $("stroll-name").value = "";
+    $("stroll-save").hidden = false;
+    $("route-modes").hidden = false;
+    planRoutes();
   }
 
-  function showStroll(coordinates, name) {
-    state.stroll = coordinates;
-    $("stroll-name").value = name || "";
-    $("stroll-save").hidden = Boolean(name);   // a stroll that's already saved doesn't need saving again
-    checkStroll();
+  function routeUrl(waypoints, mode) {
+    const points = waypoints.map(([lon, lat]) => `${lon},${lat}`).join(";");
+    return `/api/route/?points=${encodeURIComponent(points)}&mode=${mode}&at=${encodeURIComponent(atParam())}`;
   }
 
+  // Ask for both routes at once so the card can compare them.
+  async function planRoutes() {
+    const stroll = state.stroll;
+    const request = ++routeRequest;
+    try {
+      const [quickest, sunniest] = await Promise.all([
+        getJSON(routeUrl(stroll.waypoints, "quickest")),
+        getJSON(routeUrl(stroll.waypoints, "sunniest")),
+      ]);
+      if (request !== routeRequest || state.stroll !== stroll) return;
+      stroll.results = { quickest, sunniest };
+      showError(null);
+      drawStroll();
+    } catch (err) {
+      if (request === routeRequest) showError(err.message);
+    }
+  }
+
+  // A saved stroll keeps its exact path; only the sunshine is recalculated.
   async function checkStroll() {
+    const stroll = state.stroll;
     const result = await send(
       "POST",
       `/api/strolls/check/?at=${encodeURIComponent(atParam())}`,
-      { path: { type: "LineString", coordinates: state.stroll } }
+      { path: { type: "LineString", coordinates: stroll.path } }
     );
-    if (!state.stroll) return;   // cleared while we were waiting
+    if (state.stroll !== stroll) return;   // cleared or replaced while we waited
     if (!result.ok) {
       showError(errorText(result));
       clearStroll();
       return;
     }
-    drawStroll(result.data);
+    stroll.result = result.data;
+    drawStroll();
   }
 
-  function drawStroll(data) {
-    strollLayer.clearLayers();
-    const route = state.stroll.map(([lon, lat]) => [lat, lon]);
+  function currentResult() {
+    const s = state.stroll;
+    return s.kind === "planned" ? s.results[s.mode] : s.result;
+  }
+
+  function currentPath() {
+    const s = state.stroll;
+    return s.kind === "planned" ? s.results[s.mode].route.coordinates : s.path;
+  }
+
+  function drawRoute(coordinates, shadedGeometry) {
+    const line = coordinates.map(([lon, lat]) => [lat, lon]);
     // A dark edge under a yellow line, then the shaded stretches drawn over it in the shadow colour.
-    L.polyline(route, { color: "#2f3b44", weight: 9, opacity: 0.55, interactive: false }).addTo(strollLayer);
-    L.polyline(route, { color: "#f2b705", weight: 5, interactive: false }).addTo(strollLayer);
-    if (data.shaded_geometry) {
-      L.geoJSON(data.shaded_geometry, { style: { color: "#2e3a66", weight: 5 }, interactive: false }).addTo(strollLayer);
+    L.polyline(line, { color: "#2f3b44", weight: 9, opacity: 0.55, interactive: false }).addTo(strollLayer);
+    L.polyline(line, { color: "#f2b705", weight: 5, interactive: false }).addTo(strollLayer);
+    if (shadedGeometry) {
+      L.geoJSON(shadedGeometry, { style: { color: "#2e3a66", weight: 5 }, interactive: false }).addTo(strollLayer);
     }
+  }
+
+  function drawStroll() {
+    const s = state.stroll;
+    const data = currentResult();
+    if (!data) return;
+    strollLayer.clearLayers();
+
+    if (s.kind === "planned") {
+      // The route you didn't pick, faint, for comparison
+      const other = s.results[s.mode === "sunniest" ? "quickest" : "sunniest"];
+      if (other) {
+        const line = other.route.coordinates.map(([lon, lat]) => [lat, lon]);
+        L.polyline(line, { color: "#5b6872", weight: 4, opacity: 0.6, dashArray: "2 8", interactive: false }).addTo(strollLayer);
+      }
+    }
+    drawRoute(currentPath(), data.shaded_geometry);
+    if (s.kind === "planned") drawWaypoints(s.waypoints.map(([lon, lat]) => L.latLng(lat, lon)));
 
     $("stroll").hidden = false;
     $("stroll-percent").textContent = `${data.sunny_percent}%`;
@@ -752,20 +838,30 @@
       ? `${formatDistance(data.length_m)} walk at ${hhmm(state.minutes)}: ` +
         `${formatDistance(data.sunny_m)} in the sun, ${formatDistance(data.shaded_m)} in shade.`
       : `${formatDistance(data.length_m)} walk. The sun is down at ${hhmm(state.minutes)}.`;
+
+    if (s.kind === "planned") {
+      for (const mode of ["sunniest", "quickest"]) {
+        const r = s.results[mode];
+        $(`meta-${mode}`).textContent = r ? `${formatDistance(r.length_m)}, ${r.sunny_percent}% sun` : "";
+      }
+      document.querySelectorAll(".route-mode").forEach((b) =>
+        b.setAttribute("aria-pressed", String(b.dataset.mode === s.mode)));
+    }
   }
 
   function clearStroll() {
     state.stroll = null;
+    routeRequest++;
     strollLayer.clearLayers();
     $("stroll").hidden = true;
   }
 
   async function saveStroll() {
-    if (!state.stroll) return;
+    if (!state.stroll || !currentResult()) return;
     const name = $("stroll-name").value.trim() || `Stroll on ${state.date}`;
     const result = await send("POST", "/api/strolls/", {
       type: "Feature",
-      geometry: { type: "LineString", coordinates: state.stroll },
+      geometry: { type: "LineString", coordinates: currentPath() },
       properties: { name },
     });
     if (!result.ok) {
@@ -776,6 +872,16 @@
     $("stroll-name").value = name;
     setStatus(`Saved ${name}.`);
     loadSavedStrolls();
+  }
+
+  function openSavedStroll(feature) {
+    stopDrawing();
+    state.stroll = { kind: "saved", path: feature.geometry.coordinates, name: feature.properties.name, result: null };
+    $("stroll-save").hidden = true;      // already saved
+    $("route-modes").hidden = true;      // a saved stroll is one fixed path
+    checkStroll();
+    const bounds = L.latLngBounds(feature.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
+    map.fitBounds(bounds, { padding: [60, 60], animate: !reducedMotion });
   }
 
   async function loadSavedStrolls() {
@@ -800,12 +906,7 @@
       open.type = "button";
       open.className = "link-btn";
       open.textContent = f.properties.name;
-      open.addEventListener("click", () => {
-        stopDrawing();
-        showStroll(f.geometry.coordinates, f.properties.name);
-        const bounds = L.latLngBounds(f.geometry.coordinates.map(([lon, lat]) => [lat, lon]));
-        map.fitBounds(bounds, { padding: [60, 60], animate: !reducedMotion });
-      });
+      open.addEventListener("click", () => openSavedStroll(f));
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "link-btn danger";
@@ -828,11 +929,24 @@
     }
   }
 
+  function refreshStroll() {
+    if (!state.stroll) return;
+    if (state.stroll.kind === "planned") planRoutes();
+    else checkStroll();
+  }
+
   $("plan-stroll").addEventListener("click", startDrawing);
   $("drawing-finish").addEventListener("click", finishDrawing);
   $("drawing-undo").addEventListener("click", () => { state.drawing.pop(); updateDrawing(); });
-  $("drawing-cancel").addEventListener("click", () => { stopDrawing(); strollLayer.clearLayers(); });
+  $("drawing-cancel").addEventListener("click", () => { stopDrawing(); strollLayer.clearLayers(); showError(null); });
   $("stroll-clear").addEventListener("click", clearStroll);
+  document.querySelectorAll(".route-mode").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!state.stroll || state.stroll.kind !== "planned") return;
+      state.stroll.mode = button.dataset.mode;
+      drawStroll();
+    });
+  });
   $("stroll-save").addEventListener("submit", (e) => {
     e.preventDefault();
     if (state.user.authenticated) saveStroll();

@@ -10,6 +10,7 @@ Endpoints (all under /api/):
     strolls/                  your saved strolls: list, create, read, update, delete
     strolls/{id}/sunshine/    how much of a saved stroll is sunny
     strolls/check/            how much of a route is sunny, without saving it
+    route/                    walking directions along real streets, quickest or sunniest
 
 Most endpoints take ?at=2027-06-21T15:00 (Dublin time, defaults to now).
 """
@@ -107,6 +108,50 @@ class ShadowsView(APIView):
                    summary="Building shadows as GeoJSON")
     def get(self, request):
         return Response(services.shadow_features(parse_time(request), parse_bbox(request)))
+
+
+def parse_waypoints(request):
+    """?points=lon,lat;lon,lat;... into [(lon, lat), ...], checked to be in County Dublin."""
+    raw = request.query_params.get("points", "")
+    waypoints = []
+    try:
+        for pair in raw.split(";"):
+            lon, lat = (float(v) for v in pair.split(","))
+            waypoints.append((lon, lat))
+    except ValueError:
+        raise ValidationError({"points": "Use points=lon,lat;lon,lat with at least two points."})
+    for lon, lat in waypoints:
+        if not (-6.55 <= lon <= -6.00 and 53.20 <= lat <= 53.65):
+            raise ValidationError({"points": "Every point must be in County Dublin. Check longitude comes first."})
+    return waypoints
+
+
+class RouteView(APIView):
+    """
+    Walking directions along real streets, found with pgRouting's Dijkstra
+    algorithm. mode=sunniest prefers streets that are in the sun at that time.
+    """
+
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("points", OpenApiTypes.STR, required=True,
+                             description="Start, any stops, and end as lon,lat;lon,lat;... (2 to 10 points)."),
+            OpenApiParameter("mode", OpenApiTypes.STR, enum=list(services.ROUTE_MODES),
+                             description="quickest (default) or sunniest."),
+            AT_PARAM,
+        ],
+        responses=OpenApiTypes.OBJECT,
+        summary="Walking directions, quickest or sunniest",
+    )
+    def get(self, request):
+        waypoints = parse_waypoints(request)
+        mode = request.query_params.get("mode", "quickest")
+        try:
+            return Response(services.walking_route(waypoints, mode, parse_time(request)))
+        except services.RoutingError as exc:
+            raise ValidationError({"detail": str(exc)})
 
 
 # ---------------------------------------------------------------------------
