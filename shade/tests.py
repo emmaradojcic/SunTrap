@@ -124,3 +124,25 @@ class SpotsInSunTests(TestCase):
     def test_summary_counts_match(self):
         summary = spots_with_sun(MIDSUMMER_3PM)["summary"]
         self.assertEqual(summary, {"total": 3, "in_sun": 2})
+
+
+# ---------------------------------------------------------------------------
+# 3. Stroll sunshine
+# ---------------------------------------------------------------------------
+
+class StrollSunshineTests(TestCase):
+
+    def test_route_through_a_shadow_is_partly_shaded(self):
+        Building.objects.create(footprint=square(0, 0, 20, 20), height_m=30)
+        # A 60m walk west-to-east passing just north of the building, through its shadow.
+        path = LineString(at(-20, 30), at(40, 30), srid=4326)
+        result = stroll_sunshine(path, MIDSUMMER_3PM)
+
+        self.assertAlmostEqual(result["length_m"], 60, delta=2)
+        self.assertGreater(result["shaded_m"], 0)
+        self.assertGreater(result["sunny_m"], 0)
+        self.assertEqual(result["sunny_m"] + result["shaded_m"], result["length_m"])
+
+    def test_route_with_no_buildings_is_all_sunny(self):
+        path = LineString(at(0, 0), at(100, 0), srid=4326)
+        self.assertEqual(stroll_sunshine(path, MIDSUMMER_3PM)["sunny_percent"], 100)
