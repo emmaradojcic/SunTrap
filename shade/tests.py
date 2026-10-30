@@ -146,3 +146,54 @@ class StrollSunshineTests(TestCase):
     def test_route_with_no_buildings_is_all_sunny(self):
         path = LineString(at(0, 0), at(100, 0), srid=4326)
         self.assertEqual(stroll_sunshine(path, MIDSUMMER_3PM)["sunny_percent"], 100)
+
+
+# ---------------------------------------------------------------------------
+# 4. Walking directions (pgRouting)
+# ---------------------------------------------------------------------------
+
+class RoutingTests(TestCase):
+    """
+    Two ways from A to C:
+
+                B            <- northern route: shorter, but a tall building
+              /   \\             just south of B shades it at 3pm in June
+            A       C
+              \\   /
+                D            <- southern route: a bit longer, fully sunny
+
+    The quickest route should go via B; the sunniest should go via D.
+    """
+
+    A, B, C, D = (0, 0), (50, 20), (100, 0), (50, -25)
+
+    def setUp(self):
+        Building.objects.create(footprint=square(40, 0, 60, 12), height_m=30)
+        junctions = {"A": (1, self.A), "B": (2, self.B), "C": (3, self.C), "D": (4, self.D)}
+        for start, end in [("A", "B"), ("B", "C"), ("A", "D"), ("D", "C")]:
+            (source, p), (target, q) = junctions[start], junctions[end]
+            geom = LineString(at(*p), at(*q), srid=4326)
+            Walkway.objects.create(osm_id=0, highway="footway", geom=geom,
+                                   source=source, target=target, length_m=metric_length(geom))
+
+    def route(self, mode):
+        return walking_route([at(*self.A), at(*self.C)], mode, MIDSUMMER_3PM)
+
+    def passes_through(self, result, point):
+        lon, lat = at(*point)
+        return any(abs(x - lon) < 1e-6 and abs(y - lat) < 1e-6 for x, y in result["route"]["coordinates"])
+
+    def test_quickest_route_takes_the_shorter_shaded_way(self):
+        result = self.route("quickest")
+        self.assertTrue(self.passes_through(result, self.B))
+        self.assertLess(result["sunny_percent"], 100)
+
+    def test_sunniest_route_detours_into_the_sun(self):
+        result = self.route("sunniest")
+        self.assertTrue(self.passes_through(result, self.D))
+        self.assertEqual(result["sunny_percent"], 100)
+
+    def test_sunniest_route_is_longer_but_sunnier(self):
+        quickest, sunniest = self.route("quickest"), self.route("sunniest")
+        self.assertGreater(sunniest["length_m"], quickest["length_m"])
+        self.assertGreater(sunniest["sunny_percent"], quickest["sunny_percent"])
