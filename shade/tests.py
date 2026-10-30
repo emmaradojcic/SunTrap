@@ -197,3 +197,55 @@ class RoutingTests(TestCase):
         quickest, sunniest = self.route("quickest"), self.route("sunniest")
         self.assertGreater(sunniest["length_m"], quickest["length_m"])
         self.assertGreater(sunniest["sunny_percent"], quickest["sunny_percent"])
+
+
+# ---------------------------------------------------------------------------
+# 5. API: permissions
+# ---------------------------------------------------------------------------
+
+class SpotPermissionTests(TestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="sunny-dublin-77")
+        self.other = User.objects.create_user("other", password="sunny-dublin-77")
+        self.client = APIClient()
+
+    def test_anyone_can_list_spots(self):
+        make_spot("Public bench", 0, 0)
+        self.assertEqual(self.client.get("/api/spots/").status_code, 200)
+
+    def test_logged_out_users_cannot_add_spots(self):
+        response = self.client.post("/api/spots/", spot_feature(0, 0), format="json")
+        self.assertEqual(response.status_code, 403)
+
+    def test_logged_in_user_can_add_a_spot_and_owns_it(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.post("/api/spots/", spot_feature(0, 0), format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Spot.objects.get().created_by, self.owner)
+
+    def test_owner_can_edit_and_delete_their_spot(self):
+        spot = make_spot("Mine", 0, 0, owner=self.owner)
+        self.client.force_authenticate(self.owner)
+        edit = self.client.patch(f"/api/spots/{spot.id}/", {"properties": {"name": "Renamed"}}, format="json")
+        self.assertEqual(edit.status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/spots/{spot.id}/").status_code, 204)
+
+    def test_other_users_cannot_edit_or_delete_your_spot(self):
+        spot = make_spot("Mine", 0, 0, owner=self.owner)
+        self.client.force_authenticate(self.other)
+        edit = self.client.patch(f"/api/spots/{spot.id}/", {"properties": {"name": "Hacked"}}, format="json")
+        self.assertEqual(edit.status_code, 403)
+        self.assertEqual(self.client.delete(f"/api/spots/{spot.id}/").status_code, 403)
+
+    def test_imported_spots_cannot_be_edited_by_ordinary_users(self):
+        spot = make_spot("From OpenStreetMap", 0, 0, owner=None)
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.delete(f"/api/spots/{spot.id}/").status_code, 403)
+
+    def test_strolls_are_private(self):
+        stroll = Stroll.objects.create(name="Mine", path=LineString(at(0, 0), at(100, 0), srid=4326),
+                                       created_by=self.owner)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get("/api/strolls/").json()["features"], [])
+        self.assertEqual(self.client.get(f"/api/strolls/{stroll.id}/").status_code, 404)
