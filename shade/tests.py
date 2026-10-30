@@ -85,3 +85,42 @@ class SunPositionTests(TestCase):
         params = sun_position(MIDSUMMER_3PM).shadow_params()
         self.assertGreater(params["ux"], 0)
         self.assertGreater(params["uy"], 0)
+
+
+# ---------------------------------------------------------------------------
+# 2. Which spots are in the sun
+# ---------------------------------------------------------------------------
+
+class SpotsInSunTests(TestCase):
+    """
+    One 30m-tall, 20m x 20m building. At 3pm in June its shadow is about
+    21m long and points north-east.
+    """
+
+    def setUp(self):
+        Building.objects.create(footprint=square(0, 0, 20, 20), height_m=30)
+        make_spot("North-east of building", 25, 25)   # inside the shadow
+        make_spot("South-west of building", -15, -15)  # sun side, open sky
+        make_spot("Pub inside the building", 10, 10)   # inside its own footprint
+
+    def in_sun(self, when):
+        result = spots_with_sun(when)
+        return {f["properties"]["name"]: f["properties"]["in_sun"] for f in result["features"]}
+
+    def test_spot_behind_building_is_shaded(self):
+        self.assertFalse(self.in_sun(MIDSUMMER_3PM)["North-east of building"])
+
+    def test_spot_on_sunny_side_is_in_sun(self):
+        self.assertTrue(self.in_sun(MIDSUMMER_3PM)["South-west of building"])
+
+    def test_spot_inside_its_own_building_is_not_shaded_by_it(self):
+        # OSM often puts a pub as a point inside its building; the building's
+        # own shadow shouldn't count, or every pub would always be "in shade".
+        self.assertTrue(self.in_sun(MIDSUMMER_3PM)["Pub inside the building"])
+
+    def test_everything_is_in_shade_at_night(self):
+        self.assertFalse(any(self.in_sun(MIDNIGHT).values()))
+
+    def test_summary_counts_match(self):
+        summary = spots_with_sun(MIDSUMMER_3PM)["summary"]
+        self.assertEqual(summary, {"total": 3, "in_sun": 2})
