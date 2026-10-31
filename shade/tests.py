@@ -249,3 +249,40 @@ class SpotPermissionTests(TestCase):
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get("/api/strolls/").json()["features"], [])
         self.assertEqual(self.client.get(f"/api/strolls/{stroll.id}/").status_code, 404)
+
+
+# ---------------------------------------------------------------------------
+# 6. API: validation and security
+# ---------------------------------------------------------------------------
+
+class ValidationTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user("owner", password="sunny-dublin-77")
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def test_spot_outside_dublin_is_rejected(self):
+        london = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-0.12, 51.5]},
+                  "properties": {"name": "London", "category": "bench"}}
+        response = self.client.post("/api/spots/", london, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("location", response.json())
+
+    def test_blank_spot_name_is_rejected(self):
+        response = self.client.post("/api/spots/", spot_feature(0, 0, name="   "), format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_bad_date_gives_a_clear_error(self):
+        response = self.client.get("/api/sun/?at=tomorrow")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("ISO format", response.json()["at"])
+
+    def test_oversized_map_area_is_rejected(self):
+        response = self.client.get("/api/shadows/?bbox=-7,53,-6,54")
+        self.assertEqual(response.status_code, 400)
+
+    def test_too_short_stroll_is_rejected(self):
+        tiny = {"path": {"type": "LineString", "coordinates": [list(at(0, 0)), list(at(1, 0))]}}
+        response = self.client.post("/api/strolls/check/", tiny, format="json")
+        self.assertEqual(response.status_code, 400)
