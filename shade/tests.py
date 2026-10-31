@@ -286,3 +286,30 @@ class ValidationTests(TestCase):
         tiny = {"path": {"type": "LineString", "coordinates": [list(at(0, 0)), list(at(1, 0))]}}
         response = self.client.post("/api/strolls/check/", tiny, format="json")
         self.assertEqual(response.status_code, 400)
+
+
+class SecurityTests(TestCase):
+
+    def setUp(self):
+        cache.clear()   # the login rate limit is stored in the cache
+        self.user = User.objects.create_user("owner", password="sunny-dublin-77")
+
+    def test_changes_without_a_csrf_token_are_blocked(self):
+        # A real browser session (enforce_csrf_checks) without the token,
+        # which is what a request from another website would look like.
+        client = APIClient(enforce_csrf_checks=True)
+        client.login(username="owner", password="sunny-dublin-77")
+        response = client.post("/api/spots/", spot_feature(0, 0), format="json")
+        self.assertEqual(response.status_code, 403)
+
+    def test_repeated_failed_logins_are_rate_limited(self):
+        client = APIClient()
+        for _ in range(10):
+            client.post("/api/auth/login/", {"username": "owner", "password": "wrong"}, format="json")
+        response = client.post("/api/auth/login/", {"username": "owner", "password": "wrong"}, format="json")
+        self.assertEqual(response.status_code, 429)
+
+    def test_weak_passwords_are_rejected_at_sign_up(self):
+        response = APIClient().post("/api/auth/register/", {"username": "newbie", "password": "12345"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("password", response.json())
