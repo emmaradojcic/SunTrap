@@ -3,12 +3,24 @@
 Where each feature lives: feature → file → function → what it does.
 Search for the function name (Ctrl+Shift+F in VS Code) to jump straight to it.
 
+## API design rules
+
+The same rules for every endpoint (also written at the top of `shade/views.py`):
+
+1. Collections are plural nouns: `spots/`, `strolls/`, `routes/`. `sun/` is singular because there's one sun.
+2. Sending a **shape** (a line or several points)? It's **GeoJSON in a JSON body, with POST**, checked by a
+   serializer (`routes/`, `strolls/check/`). Just **a point, a map box or a time**? **Query parameters, with GET**.
+3. The time is always the `?at=` query parameter, e.g. `?at=2027-06-21T15:00`.
+4. All spatial queries run in PostGIS (database level) and are exposed through DRF endpoints (API level).
+   Full list with "try it out" at `/api/docs/`.
+
 ## Walking routes (quickest vs sunniest)
 
 | Step | File | Function | What it does |
 |---|---|---|---|
-| API endpoint | `shade/views.py` | `RouteView.get` | `GET /api/route/?points=lon,lat;lon,lat&mode=quickest\|sunniest&at=...`. Turns a `RoutingError` into a 400. |
-| Read the points | `shade/views.py` | `parse_waypoints` | Splits `points` into `(lon, lat)` pairs, checks they're numbers and inside County Dublin (400 if not). |
+| Front end | `shade/static/shade/js/map.js` | `fetchRoute` | Sends the clicked points as a GeoJSON MultiPoint to the API. |
+| API endpoint | `shade/views.py` | `RouteView.post` | `POST /api/routes/?at=...` with `{"waypoints": MultiPoint, "mode": "quickest"\|"sunniest"}`. Turns a `RoutingError` into a 400. |
+| Check the input | `shade/serializers.py` | `RouteRequestSerializer` | Waypoints must be a MultiPoint of 2–10 points inside County Dublin, and mode one of the two. Otherwise a 400. |
 | Plan the route | `shade/services.py` | `walking_route` | Checks the input (2–10 points, not all the same place, under ~6 km), snaps points to streets, runs `pgr_dijkstra` for each leg, joins the legs into one line. |
 | Snap to the street | `shade/services.py` | `_nearest_junction` | Finds the nearest walkway with the `<->` index operator and takes its closer end. |
 | Street costs | `shade/services.py` | `_edges_sql` | Edge list for pgRouting. Sunniest mode: cost = length + 2 × metres in shadow. |
