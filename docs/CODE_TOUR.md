@@ -38,7 +38,11 @@ Tests: `RouteValidationTests` in `shade/tests.py`.
 | Spot fields | `shade/serializers.py` | `SpotSerializer.validate_name`, `validate_location` | Name not blank. Location is a Point inside County Dublin. |
 | Stroll path | `shade/serializers.py` | `validate_stroll_path` | A LineString in Dublin, 20 m to 10 km long. Shared by saved strolls and `/api/strolls/check/`. |
 
-Tests: `SpotInputTests` in `shade/tests.py`.
+| Query parameters | `shade/serializers.py` | `AtQuerySerializer`, `AreaQuerySerializer`, `NearestSunnyQuerySerializer`, `SpotListQuerySerializer` | Check `?at=`, `?bbox=`, `?lat=&lon=&radius=&limit=` and `?category=`. Swagger reads its parameter list from these too. |
+| Map box | `shade/serializers.py` | `BBoxField` | Turns `west,south,east,north` into four numbers. The box must be the right way round and no bigger than 0.1°. |
+| Using them | `shade/views.py` | `validated_query` | One helper every view calls: run the serializer on `request.query_params`, 400 if anything's wrong. |
+
+Tests: `SpotInputTests` and `QueryParameterTests` in `shade/tests.py`.
 
 ## Responsive layout
 
