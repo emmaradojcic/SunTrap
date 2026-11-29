@@ -17,7 +17,13 @@ How shadows are calculated
    together (ST_ConvexHull). That hull is the shadow polygon.
 
 Known simplification: the convex hull slightly over-estimates shadows for
-L-shaped or U-shaped buildings. Good enough for this scale; noted in the README.
+L-shaped or U-shaped buildings, so the shadows drawn on the map fill courtyards.
+The sun/shade check for spots avoids most of this: it only counts buildings whose
+real footprint lies between the spot and the sun (see spots_in_sun).
+
+Most queries are built with the GeoDjango ORM (QuerySets with Transform,
+Translate, Distance, dwithin, Exists). PostGIS functions Django doesn't have are
+declared in geofuncs.py.
 """
 import json
 import math
@@ -27,8 +33,16 @@ from zoneinfo import ZoneInfo
 
 from astral import Observer
 from astral.sun import azimuth, elevation, sun as sun_events
-from django.contrib.gis.geos import LineString
+from django.contrib.gis.db.models import GeometryField
+from django.contrib.gis.db.models.functions import Distance, Transform, Translate
+from django.contrib.gis.geos import LineString, Point, Polygon
+from django.contrib.gis.measure import D
 from django.db import connection, transaction
+from django.db.models import Exists, F, Max, OuterRef, Value
+from django.db.models.functions import Least
+
+from .geofuncs import CollectPair, ConvexHull, MakeLine
+from .models import Building, Spot
 
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")
 
@@ -160,20 +174,6 @@ shadows AS MATERIALIZED (
 )
 """
 
-# True when spot "s" is not covered by any shadow. OSM often places pubs and
-# cafés as a point inside their own building, so the building that contains
-# the spot is ignored. Otherwise every pub would be "in shade" from its own roof.
-SPOT_IN_SUN_SQL = f"""
-NOT EXISTS (
-    SELECT 1 FROM shadows sh
-    WHERE ST_Intersects(sh.geom, ST_Transform(s.location, {IRISH_GRID_SRID}))
-      AND NOT ST_Contains(sh.footprint, ST_Transform(s.location, {IRISH_GRID_SRID}))
-)
-"""
-
-IN_BBOX_SQL = "s.location && ST_MakeEnvelope(%(west)s, %(south)s, %(east)s, %(north)s, 4326)"
-
-
 def _query_params(sun, bbox):
     west, south, east, north = bbox
     params = {"west": west, "south": south, "east": east, "north": north}
@@ -186,15 +186,6 @@ def _fetch(sql, params):
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         return cursor.fetchall()
-
-
-def _spot_feature(spot_id, name, category, lon, lat, **properties):
-    return {
-        "type": "Feature",
-        "id": spot_id,
-        "geometry": {"type": "Point", "coordinates": [lon, lat]},
-        "properties": {"name": name, "category": category, **properties},
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -223,72 +214,99 @@ def shadow_features(when=None, bbox=DEFAULT_BBOX):
     return collection
 
 
-def spots_with_sun(when=None, bbox=DEFAULT_BBOX):
-    """Every spot in the bounding box with an in_sun flag (and who added it), as GeoJSON."""
-    sun = sun_position(when)
+# ---------------------------------------------------------------------------
+# Sunny spots, with the GeoDjango ORM
+# ---------------------------------------------------------------------------
 
-    if sun.is_up:
-        sql = f"""
-            WITH {SHADOWS_CTE}
-            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), {SPOT_IN_SUN_SQL},
-                   u.username, s.description
-            FROM shade_spot s
-            LEFT JOIN auth_user u ON u.id = s.created_by_id
-            WHERE {IN_BBOX_SQL}
-        """
-    else:
-        sql = f"""
-            SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location), FALSE,
-                   u.username, s.description
-            FROM shade_spot s
-            LEFT JOIN auth_user u ON u.id = s.created_by_id
-            WHERE {IN_BBOX_SQL}
-        """
-
-    rows = _fetch(sql, _query_params(sun, bbox))
-    features = [
-        _spot_feature(*row[:5], in_sun=row[5], created_by=row[6], description=row[7])
-        for row in rows
-    ]
-    return {
-        "type": "FeatureCollection",
-        "sun": sun.as_dict(),
-        "summary": {"total": len(features), "in_sun": sum(f["properties"]["in_sun"] for f in features)},
-        "features": features,
-    }
+# How many metres one degree is at Dublin's latitude, for drawing short lines in WGS84.
+METRES_PER_DEG_LAT = 111_320
+METRES_PER_DEG_LON = 111_320 * math.cos(math.radians(DUBLIN.latitude))
 
 
-def nearest_sunny_spots(lon, lat, when=None, radius_m=800, limit=5):
+def _envelope(bbox):
+    area = Polygon.from_bbox(bbox)
+    area.srid = 4326
+    return area
+
+
+def building_shadows(sun):
     """
-    The closest spots to a point that are in the sun right now, nearest first.
-    Uses ST_DWithin for the radius search and ST_Distance to rank, both in metres.
+    Every building with its shadow for this sun position, as a QuerySet.
+
+    Each building gets two extra fields, worked out in PostGIS:
+      footprint_itm  the footprint in EPSG:2157, so distances are in metres
+      shadow         ST_ConvexHull(ST_Collect(footprint, ST_Translate(footprint, dx, dy))):
+                     the footprint and a copy shifted away from the sun by
+                     height / tan(elevation) (at most 400m), wrapped together.
+    Only call this when sun.is_up.
     """
-    sun = sun_position(when)
-    collection = {"type": "FeatureCollection", "sun": sun.as_dict(), "features": []}
+    p = sun.shadow_params()
+    length = Least(F("height_m") * p["length_per_metre"], Value(float(p["max_length"])))
+    footprint = Transform("footprint", IRISH_GRID_SRID)
+    shifted = Translate(footprint, length * p["ux"], length * p["uy"])
+    return Building.objects.annotate(
+        footprint_itm=footprint,
+        shadow=ConvexHull(CollectPair(footprint, shifted, output_field=GeometryField(srid=IRISH_GRID_SRID))),
+    )
+
+
+def sun_ray_offset(sun):
+    """
+    (dx, dy) in degrees: from a spot towards the sun, as far as the longest shadow
+    any building can cast right now, plus 10% to be safe. Only buildings that this
+    "sun ray" crosses stand between the spot and the sun, so only they can shade it.
+    """
+    p = sun.shadow_params()
+    tallest = Building.objects.aggregate(height=Max("height_m"))["height"] or 0
+    reach_m = 1.1 * min(p["max_length"], tallest * p["length_per_metre"])
+    return -reach_m * p["ux"] / METRES_PER_DEG_LON, -reach_m * p["uy"] / METRES_PER_DEG_LAT
+
+
+def spots_in_sun(sun, bbox=DEFAULT_BBOX):
+    """
+    Spots in the bounding box, each with in_sun = True or False, as a QuerySet.
+
+    A spot is in the shade when a building
+      1. crosses the spot's sun ray (footprint__intersects: uses the spatial index,
+         so buildings far away or behind the spot are skipped straight away),
+      2. has a shadow that covers the spot (shadow__intersects), and
+      3. isn't the building the spot is inside (OSM often puts a pub inside its own
+         building, and its own roof shouldn't count).
+    It's an Exists() subquery, so Postgres stops at the first shadow it finds.
+    """
+    spots = Spot.objects.select_related("created_by").filter(location__bboverlaps=_envelope(bbox))
     if not sun.is_up:
-        return collection
+        return spots.annotate(in_sun=Value(False))   # night: everything is in the shade
 
-    params = {
-        **_query_params(sun, bbox_around(lon, lat, radius_m)),
-        "lon": lon, "lat": lat, "radius": radius_m, "limit": limit,
-    }
-    sql = f"""
-        WITH {SHADOWS_CTE},
-        here AS (
-            SELECT ST_Transform(ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326), {IRISH_GRID_SRID}) AS g
-        )
-        SELECT s.id, s.name, s.category, ST_X(s.location), ST_Y(s.location),
-               ST_Distance(ST_Transform(s.location, {IRISH_GRID_SRID}), here.g) AS distance_m
-        FROM shade_spot s, here
-        WHERE {IN_BBOX_SQL}
-          AND ST_DWithin(ST_Transform(s.location, {IRISH_GRID_SRID}), here.g, %(radius)s)
-          AND {SPOT_IN_SUN_SQL}
-        ORDER BY distance_m
-        LIMIT %(limit)s
+    dx, dy = sun_ray_offset(sun)
+    spots = spots.annotate(
+        location_itm=Transform("location", IRISH_GRID_SRID),
+        sun_ray=MakeLine("location", Translate("location", dx, dy), output_field=GeometryField(srid=4326)),
+    )
+    shading_buildings = (
+        building_shadows(sun)
+        .filter(footprint__intersects=OuterRef("sun_ray"))
+        .filter(shadow__intersects=OuterRef("location_itm"))
+        .exclude(footprint_itm__contains=OuterRef("location_itm"))
+    )
+    return spots.annotate(in_sun=~Exists(shading_buildings))
+
+
+def nearest_sunny_spots(sun, lon, lat, radius_m=800, limit=5):
     """
-    for row in _fetch(sql, params):
-        collection["features"].append(_spot_feature(*row[:5], distance_m=round(row[5])))
-    return collection
+    The closest spots to a point that are in the sun, nearest first, as a QuerySet.
+    ST_DWithin (location_itm__dwithin) keeps the ones within radius_m, and
+    ST_Distance (Distance) ranks them, both in metres.
+    """
+    if not sun.is_up:
+        return Spot.objects.none()
+    here = Point(lon, lat, srid=4326).transform(IRISH_GRID_SRID, clone=True)
+    return (
+        spots_in_sun(sun, bbox_around(lon, lat, radius_m))
+        .filter(in_sun=True, location_itm__dwithin=(here, D(m=radius_m)))
+        .annotate(distance=Distance("location_itm", here))
+        .order_by("distance")[:limit]
+    )
 
 
 def stroll_sunshine(path, when=None):

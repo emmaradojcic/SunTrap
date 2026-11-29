@@ -1,0 +1,30 @@
+"""
+PostGIS functions that GeoDjango doesn't ship with.
+
+GeoDjango has Transform, Translate, Distance, Intersection and friends built in.
+These three are missing, so each one is declared here as a GeoFunc: Django then
+writes the SQL call for us and they can be used inside any QuerySet, just like
+the built-in ones.
+"""
+from django.contrib.gis.db.models.functions import GeoFunc
+
+
+class ConvexHull(GeoFunc):
+    """ST_ConvexHull(geom): the smallest convex shape around a geometry (a rubber band around it)."""
+
+    function = "ST_ConvexHull"
+    arity = 1
+
+
+class CollectPair(GeoFunc):
+    """ST_Collect(a, b): two geometries as one collection, e.g. a footprint and its shifted copy."""
+
+    function = "ST_Collect"
+    arity = 2
+
+
+class MakeLine(GeoFunc):
+    """ST_MakeLine(a, b): a straight line from point a to point b."""
+
+    function = "ST_MakeLine"
+    arity = 2
