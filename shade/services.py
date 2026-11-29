@@ -416,6 +416,9 @@ def walking_route(waypoints, mode="quickest", when=None):
         raise RoutingError(f"mode must be one of: {', '.join(ROUTE_MODES)}.")
     if not 2 <= len(waypoints) <= 10:
         raise RoutingError("A route needs between 2 and 10 points.")
+    if len(set(waypoints)) == 1:
+        # Start and end in the same place: there's no walk, and a line can't have just one point.
+        raise RoutingError("Your start and end are the same place. Pick two different points.")
 
     straight = LineString(waypoints, srid=4326)
     if metric_length(straight) > MAX_STRAIGHT_LINE_M:
@@ -464,6 +467,10 @@ def walking_route(waypoints, mode="quickest", when=None):
     end_point = tuple(waypoints[-1])
     if end_point != coords[-1]:
         coords.append(end_point)   # a short final step from the street to where you clicked
+    if len(coords) < 2:
+        # Safety net: every point snapped to the same street junction (e.g. a round trip
+        # of a few metres), so there's nothing to draw. Better a clear 400 than a 500.
+        raise RoutingError("Those points are too close together to plan a walk. Spread them out a bit.")
 
     path = LineString(coords, srid=4326)
     result = {"mode": mode, "route": json.loads(path.geojson), **stroll_sunshine(path, when)}
