@@ -44,12 +44,14 @@ from .schema import (
 from .serializers import (
     AreaQuerySerializer,
     AtQuerySerializer,
+    NearestSpotSerializer,
     NearestSunnyQuerySerializer,
     RouteRequestSerializer,
     SpotListQuerySerializer,
     SpotSerializer,
     StrollCheckSerializer,
     StrollSerializer,
+    SunnySpotSerializer,
 )
 
 
@@ -156,7 +158,15 @@ class SpotViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     def sunny(self, request):
         query = validated_query(request, AreaQuerySerializer)
-        return Response(services.spots_with_sun(query.get("at"), query["bbox"]))
+        sun = services.sun_position(query.get("at"))
+        spots = services.spots_in_sun(sun, query["bbox"]).order_by("name")
+        collection = SunnySpotSerializer(spots, many=True).data   # same GeoJSON as /api/spots/, plus in_sun
+        features = collection["features"]
+        return Response({
+            **collection,
+            "sun": sun.as_dict(),
+            "summary": {"total": len(features), "in_sun": sum(f["properties"]["in_sun"] for f in features)},
+        })
 
     @extend_schema(parameters=[NearestSunnyQuerySerializer],
                    responses={200: NearestSpotCollectionSerializer, 400: BAD_INPUT},
@@ -164,7 +174,9 @@ class SpotViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="nearest-sunny")
     def nearest_sunny(self, request):
         q = validated_query(request, NearestSunnyQuerySerializer)
-        return Response(services.nearest_sunny_spots(q["lon"], q["lat"], q.get("at"), q["radius"], q["limit"]))
+        sun = services.sun_position(q.get("at"))
+        spots = services.nearest_sunny_spots(sun, q["lon"], q["lat"], q["radius"], q["limit"])
+        return Response({**NearestSpotSerializer(spots, many=True).data, "sun": sun.as_dict()})
 
 
 # ---------------------------------------------------------------------------

@@ -112,6 +112,28 @@ class SpotSerializer(GeoJSONFeatureInputMixin, GeoFeatureModelSerializer):
         return value
 
 
+class SunnySpotSerializer(SpotSerializer):
+    """A spot plus in_sun, for spots/sunny/. in_sun comes from services.spots_in_sun()."""
+
+    in_sun = serializers.BooleanField(read_only=True, help_text="True if no building shadow covers the spot.")
+
+    class Meta(SpotSerializer.Meta):
+        fields = SpotSerializer.Meta.fields + ("in_sun",)
+
+
+class NearestSpotSerializer(SunnySpotSerializer):
+    """A sunny spot plus how far away it is, for spots/nearest-sunny/."""
+
+    distance_m = serializers.SerializerMethodField(help_text="Straight-line distance in metres.")
+
+    class Meta(SunnySpotSerializer.Meta):
+        fields = SunnySpotSerializer.Meta.fields + ("distance_m",)
+
+    @extend_schema_field(OpenApiTypes.INT)
+    def get_distance_m(self, obj):
+        return round(obj.distance.m)   # services.nearest_sunny_spots() adds .distance
+
+
 class StrollSerializer(GeoJSONFeatureInputMixin, GeoFeatureModelSerializer):
     created_by = serializers.SerializerMethodField()
     length_m = serializers.SerializerMethodField()

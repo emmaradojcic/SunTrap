@@ -1,8 +1,9 @@
 """
 Response shapes for the API docs (Swagger at /api/docs/).
 
-The calculation endpoints (sun, shadows, sunshine, routes) return dictionaries
-built in services.py. These serializers describe exactly what those answers look
+Some answers are a GeoJSON collection with extra keys next to "features" (the
+sun position, a summary), or dictionaries built in services.py (sun, shadows,
+sunshine, routes). These serializers describe exactly what those answers look
 like, so every endpoint in Swagger lists its fields instead of just "object".
 tests.py (ResponseShapeTests) checks the real responses match them.
 """
@@ -71,12 +72,20 @@ class ShadowCollectionSerializer(serializers.Serializer):
 
 # ---------- Spots in the sun ----------
 
-class SunnySpotPropertiesSerializer(serializers.Serializer):
+class SpotPropertiesSerializer(serializers.Serializer):
+    """The same properties as /api/spots/ (SpotSerializer)."""
+
     name = serializers.CharField()
-    category = serializers.ChoiceField(choices=Spot.CATEGORIES)
-    in_sun = serializers.BooleanField(help_text="True if no building shadow covers the spot.")
-    created_by = serializers.CharField(allow_null=True, help_text="Username, or null for OpenStreetMap spots.")
     description = serializers.CharField(allow_blank=True)
+    category = serializers.ChoiceField(choices=Spot.CATEGORIES)
+    created_by = serializers.CharField(allow_null=True, help_text="Username, or null for OpenStreetMap spots.")
+    is_imported = serializers.BooleanField(help_text="True if it came from OpenStreetMap.")
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+
+
+class SunnySpotPropertiesSerializer(SpotPropertiesSerializer):
+    in_sun = serializers.BooleanField(help_text="True if no building shadow covers the spot.")
 
 
 class SunnySpotFeatureSerializer(serializers.Serializer):
@@ -98,9 +107,7 @@ class SunnySpotCollectionSerializer(serializers.Serializer):
     features = SunnySpotFeatureSerializer(many=True)
 
 
-class NearestSpotPropertiesSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    category = serializers.ChoiceField(choices=Spot.CATEGORIES)
+class NearestSpotPropertiesSerializer(SunnySpotPropertiesSerializer):
     distance_m = serializers.IntegerField(help_text="Straight-line distance in metres.")
 
 
