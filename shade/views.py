@@ -22,7 +22,6 @@ Design rules, so every endpoint works the same way:
       so bad input always gets a 400 with a message for the field that's wrong.
 """
 from django.contrib.gis.geos import Polygon
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
@@ -33,6 +32,15 @@ from rest_framework.views import APIView
 from . import services
 from .models import Spot, Stroll
 from .permissions import IsOwnerOrReadOnly
+from .schema import (
+    BAD_INPUT,
+    NearestSpotCollectionSerializer,
+    RouteResponseSerializer,
+    ShadowCollectionSerializer,
+    SunDaySerializer,
+    SunnySpotCollectionSerializer,
+    SunshineSerializer,
+)
 from .serializers import (
     AreaQuerySerializer,
     AtQuerySerializer,
@@ -59,7 +67,7 @@ def validated_query(request, serializer_class):
 class SunView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(parameters=[AtQuerySerializer], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AtQuerySerializer], responses={200: SunDaySerializer, 400: BAD_INPUT},
                    summary="Sun position, sunrise and sunset")
     def get(self, request):
         query = validated_query(request, AtQuerySerializer)
@@ -70,7 +78,7 @@ class SunView(APIView):
 class ShadowsView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(parameters=[AreaQuerySerializer], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AreaQuerySerializer], responses={200: ShadowCollectionSerializer, 400: BAD_INPUT},
                    summary="Building shadows as GeoJSON")
     def get(self, request):
         query = validated_query(request, AreaQuerySerializer)
@@ -95,7 +103,7 @@ class RouteView(APIView):
     @extend_schema(
         parameters=[AtQuerySerializer],
         request=RouteRequestSerializer,
-        responses=OpenApiTypes.OBJECT,
+        responses={200: RouteResponseSerializer, 400: BAD_INPUT},
         summary="Plan walking directions, quickest or sunniest",
     )
     def post(self, request):
@@ -122,7 +130,7 @@ class SpotViewSet(viewsets.ModelViewSet):
     serializer_class = SpotSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
 
-    @extend_schema(parameters=[SpotListQuerySerializer])
+    @extend_schema(parameters=[SpotListQuerySerializer], responses={200: SpotSerializer(many=True), 400: BAD_INPUT})
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
@@ -143,14 +151,15 @@ class SpotViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    @extend_schema(parameters=[AreaQuerySerializer], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AreaQuerySerializer], responses={200: SunnySpotCollectionSerializer, 400: BAD_INPUT},
                    summary="All spots, each marked in sun or in shade")
     @action(detail=False, methods=["get"])
     def sunny(self, request):
         query = validated_query(request, AreaQuerySerializer)
         return Response(services.spots_with_sun(query.get("at"), query["bbox"]))
 
-    @extend_schema(parameters=[NearestSunnyQuerySerializer], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[NearestSunnyQuerySerializer],
+                   responses={200: NearestSpotCollectionSerializer, 400: BAD_INPUT},
                    summary="Nearest spots that are in the sun")
     @action(detail=False, methods=["get"], url_path="nearest-sunny")
     def nearest_sunny(self, request):
@@ -176,7 +185,7 @@ class StrollViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    @extend_schema(parameters=[AtQuerySerializer], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AtQuerySerializer], responses={200: SunshineSerializer, 400: BAD_INPUT},
                    summary="How much of a saved stroll is in the sun")
     @action(detail=True, methods=["get"])
     def sunshine(self, request, pk=None):
@@ -184,7 +193,8 @@ class StrollViewSet(viewsets.ModelViewSet):
         stroll = self.get_object()
         return Response(services.stroll_sunshine(stroll.path, query.get("at")))
 
-    @extend_schema(parameters=[AtQuerySerializer], request=StrollCheckSerializer, responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AtQuerySerializer], request=StrollCheckSerializer,
+                   responses={200: SunshineSerializer, 400: BAD_INPUT},
                    summary="Check a route's sunshine without saving it")
     @action(detail=False, methods=["post"], permission_classes=[permissions.AllowAny])
     def check(self, request):

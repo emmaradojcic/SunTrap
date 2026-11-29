@@ -8,14 +8,16 @@ other websites from making requests on a logged-in user's behalf.
 from django.contrib.auth import authenticate, login, logout
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
+from .schema import BAD_INPUT, UserInfoSerializer
 from .serializers import LoginSerializer, RegisterSerializer
+
+TOO_MANY_TRIES = OpenApiResponse(description="More than 10 attempts in a minute from this address. Wait and try again.")
 
 
 class AuthAttemptThrottle(AnonRateThrottle):
@@ -35,7 +37,7 @@ def user_info(user):
 class MeView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(responses=OpenApiTypes.OBJECT, summary="Who is logged in")
+    @extend_schema(responses=UserInfoSerializer, summary="Who is logged in")
     def get(self, request):
         return Response(user_info(request.user))
 
@@ -45,7 +47,8 @@ class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [AuthAttemptThrottle]
 
-    @extend_schema(request=LoginSerializer, responses=OpenApiTypes.OBJECT, summary="Log in")
+    @extend_schema(request=LoginSerializer, responses={200: UserInfoSerializer, 400: BAD_INPUT, 429: TOO_MANY_TRIES},
+                   summary="Log in")
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -62,7 +65,7 @@ class LoginView(APIView):
 class LogoutView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(request=None, responses=OpenApiTypes.OBJECT, summary="Log out")
+    @extend_schema(request=None, responses=UserInfoSerializer, summary="Log out")
     def post(self, request):
         logout(request)
         return Response(user_info(request.user))
@@ -73,7 +76,8 @@ class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [AuthAttemptThrottle]
 
-    @extend_schema(request=RegisterSerializer, responses=OpenApiTypes.OBJECT, summary="Create an account")
+    @extend_schema(request=RegisterSerializer, responses={201: UserInfoSerializer, 400: BAD_INPUT, 429: TOO_MANY_TRIES},
+                   summary="Create an account")
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

@@ -1,0 +1,142 @@
+"""
+Response shapes for the API docs (Swagger at /api/docs/).
+
+The calculation endpoints (sun, shadows, sunshine, routes) return dictionaries
+built in services.py. These serializers describe exactly what those answers look
+like, so every endpoint in Swagger lists its fields instead of just "object".
+tests.py (ResponseShapeTests) checks the real responses match them.
+"""
+from drf_spectacular.utils import OpenApiResponse, extend_schema_field
+from rest_framework import serializers
+
+from .models import Spot
+from .services import ROUTE_MODES
+
+
+@extend_schema_field({
+    "type": "object",
+    "description": "A GeoJSON geometry, longitude first.",
+    "properties": {"type": {"type": "string"}, "coordinates": {"type": "array", "items": {}}},
+})
+class GeoJSONGeometryField(serializers.JSONField):
+    pass
+
+
+def feature_type(kind):
+    return serializers.ChoiceField(choices=[kind], help_text="GeoJSON object type.")
+
+
+# ---------- Errors ----------
+
+BAD_INPUT = OpenApiResponse(
+    description='Bad input. Field errors look like {"bbox": ["That area is too large. Zoom in on the map."]}; '
+                'other problems look like {"detail": "..."}.'
+)
+
+
+# ---------- Sun ----------
+
+class SunSerializer(serializers.Serializer):
+    time = serializers.DateTimeField(help_text="The moment used, in Dublin time.")
+    elevation = serializers.FloatField(help_text="Degrees above the horizon.")
+    azimuth = serializers.FloatField(help_text="Compass direction in degrees, clockwise from north.")
+    is_up = serializers.BooleanField(help_text="False when the sun is below 1°: everything counts as shade.")
+
+
+class SunDaySerializer(SunSerializer):
+    date = serializers.DateField()
+    sunrise = serializers.DateTimeField()
+    noon = serializers.DateTimeField(help_text="Solar noon, when the sun is highest.")
+    sunset = serializers.DateTimeField()
+
+
+# ---------- Shadows ----------
+
+class ShadowPropertiesSerializer(serializers.Serializer):
+    building_id = serializers.IntegerField()
+    height_m = serializers.FloatField(help_text="Building height used for the shadow.")
+
+
+class ShadowFeatureSerializer(serializers.Serializer):
+    type = feature_type("Feature")
+    geometry = GeoJSONGeometryField(help_text="The shadow polygon.")
+    properties = ShadowPropertiesSerializer()
+
+
+class ShadowCollectionSerializer(serializers.Serializer):
+    type = feature_type("FeatureCollection")
+    sun = SunSerializer()
+    features = ShadowFeatureSerializer(many=True, help_text="Empty at night.")
+
+
+# ---------- Spots in the sun ----------
+
+class SunnySpotPropertiesSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    category = serializers.ChoiceField(choices=Spot.CATEGORIES)
+    in_sun = serializers.BooleanField(help_text="True if no building shadow covers the spot.")
+    created_by = serializers.CharField(allow_null=True, help_text="Username, or null for OpenStreetMap spots.")
+    description = serializers.CharField(allow_blank=True)
+
+
+class SunnySpotFeatureSerializer(serializers.Serializer):
+    type = feature_type("Feature")
+    id = serializers.IntegerField()
+    geometry = GeoJSONGeometryField(help_text="A Point.")
+    properties = SunnySpotPropertiesSerializer()
+
+
+class SpotSummarySerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    in_sun = serializers.IntegerField()
+
+
+class SunnySpotCollectionSerializer(serializers.Serializer):
+    type = feature_type("FeatureCollection")
+    sun = SunSerializer()
+    summary = SpotSummarySerializer()
+    features = SunnySpotFeatureSerializer(many=True)
+
+
+class NearestSpotPropertiesSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    category = serializers.ChoiceField(choices=Spot.CATEGORIES)
+    distance_m = serializers.IntegerField(help_text="Straight-line distance in metres.")
+
+
+class NearestSpotFeatureSerializer(serializers.Serializer):
+    type = feature_type("Feature")
+    id = serializers.IntegerField()
+    geometry = GeoJSONGeometryField(help_text="A Point.")
+    properties = NearestSpotPropertiesSerializer()
+
+
+class NearestSpotCollectionSerializer(serializers.Serializer):
+    type = feature_type("FeatureCollection")
+    sun = SunSerializer()
+    features = NearestSpotFeatureSerializer(many=True, help_text="Nearest first. Empty at night.")
+
+
+# ---------- Sunshine along a walk ----------
+
+class SunshineSerializer(serializers.Serializer):
+    sun = SunSerializer()
+    length_m = serializers.IntegerField()
+    sunny_m = serializers.IntegerField()
+    shaded_m = serializers.IntegerField()
+    sunny_percent = serializers.IntegerField(help_text="0 to 100.")
+    shaded_geometry = GeoJSONGeometryField(allow_null=True, help_text="The shaded parts of the walk, or null.")
+
+
+class RouteResponseSerializer(SunshineSerializer):
+    mode = serializers.ChoiceField(choices=ROUTE_MODES)
+    route = GeoJSONGeometryField(help_text="The walk as a LineString along real streets.")
+    note = serializers.CharField(required=False, help_text="Only present when there's something to explain.")
+
+
+# ---------- Accounts ----------
+
+class UserInfoSerializer(serializers.Serializer):
+    authenticated = serializers.BooleanField()
+    username = serializers.CharField(allow_null=True)
+    is_staff = serializers.BooleanField()
