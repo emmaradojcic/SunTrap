@@ -7,7 +7,7 @@
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
  *   /api/spots/                add, edit and delete your own spots
- *   /api/route/                walking directions along real streets, quickest or sunniest
+ *   /api/routes/               walking directions along real streets, quickest or sunniest (POST)
  *   /api/strolls/check/        how much of a saved route is in the sun
  *   /api/strolls/              save, list and delete your strolls
  *   /api/auth/...              who's logged in, log in, log out, create account
@@ -125,7 +125,7 @@
   // Turns API errors like {"name": ["This field may not be blank."]} into one readable message.
   function errorText(result) {
     const labels = { name: "Name", category: "Type", location: "Location", description: "Description",
-                     username: "Username", password: "Password" };
+                     username: "Username", password: "Password", waypoints: "Route", mode: "Route type" };
     if (result.status === 403 && (!result.data || !result.data.detail)) {
       return "Your session has expired. Reload the page and try again.";
     }
@@ -721,7 +721,7 @@
     const request = ++routeRequest;
     const waypoints = points.map((p) => [p.lng, p.lat]);
     try {
-      const data = await getJSON(routeUrl(waypoints, "quickest"));
+      const data = await fetchRoute(waypoints, "quickest");
       if (request !== routeRequest || !state.drawing) return;
       const line = data.route.coordinates.map(([lon, lat]) => [lat, lon]);
       L.polyline(line, { color: "#2f3b44", weight: 4, dashArray: "6 6", interactive: false }).addTo(strollLayer);
@@ -765,9 +765,15 @@
     planRoutes();
   }
 
-  function routeUrl(waypoints, mode) {
-    const points = waypoints.map(([lon, lat]) => `${lon},${lat}`).join(";");
-    return `/api/route/?points=${encodeURIComponent(points)}&mode=${mode}&at=${encodeURIComponent(atParam())}`;
+  // POST /api/routes/: the waypoints go as a GeoJSON MultiPoint in the body,
+  // the same way strolls/check/ takes its LineString.
+  async function fetchRoute(waypoints, mode) {
+    const result = await send("POST", `/api/routes/?at=${encodeURIComponent(atParam())}`, {
+      waypoints: { type: "MultiPoint", coordinates: waypoints },
+      mode,
+    });
+    if (!result.ok) throw new Error(errorText(result));
+    return result.data;
   }
 
   // Ask for both routes at once so the card can compare them.
@@ -776,8 +782,8 @@
     const request = ++routeRequest;
     try {
       const [quickest, sunniest] = await Promise.all([
-        getJSON(routeUrl(stroll.waypoints, "quickest")),
-        getJSON(routeUrl(stroll.waypoints, "sunniest")),
+        fetchRoute(stroll.waypoints, "quickest"),
+        fetchRoute(stroll.waypoints, "sunniest"),
       ]);
       if (request !== routeRequest || state.stroll !== stroll) return;
       stroll.results = { quickest, sunniest };
