@@ -6,23 +6,43 @@ from .models import Spot
 
 
 class RouteValidationTests(TestCase):
-    """Bad input to /api/route/ should get a clear 400, never a 500 crash."""
+    """Bad input to POST /api/routes/ should get a clear 400, never a 500 crash."""
 
     def setUp(self):
         self.client = APIClient()
 
+    def post_route(self, coordinates, **extra):
+        body = {"waypoints": {"type": "MultiPoint", "coordinates": coordinates}, **extra}
+        return self.client.post("/api/routes/", body, format="json")
+
     def test_same_start_and_end_is_a_400(self):
-        response = self.client.get("/api/route/", {"points": "-6.26,53.34;-6.26,53.34"})
+        response = self.post_route([[-6.26, 53.34], [-6.26, 53.34]])
         self.assertEqual(response.status_code, 400)
         self.assertIn("same place", str(response.json()))
 
     def test_one_point_is_a_400(self):
-        response = self.client.get("/api/route/", {"points": "-6.26,53.34"})
+        response = self.post_route([[-6.26, 53.34]])
         self.assertEqual(response.status_code, 400)
+        self.assertIn("waypoints", response.json())
 
     def test_point_outside_dublin_is_a_400(self):
-        response = self.client.get("/api/route/", {"points": "-6.26,53.34;2.35,48.85"})
+        response = self.post_route([[-6.26, 53.34], [2.35, 48.85]])
         self.assertEqual(response.status_code, 400)
+        self.assertIn("waypoints", response.json())
+
+    def test_unknown_mode_is_a_400(self):
+        response = self.post_route([[-6.26, 53.34], [-6.25, 53.35]], mode="scenic")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("mode", response.json())
+
+    def test_linestring_instead_of_multipoint_is_a_400(self):
+        body = {"waypoints": {"type": "LineString", "coordinates": [[-6.26, 53.34], [-6.25, 53.35]]}}
+        response = self.client.post("/api/routes/", body, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_old_get_is_not_allowed(self):
+        response = self.client.get("/api/routes/")
+        self.assertEqual(response.status_code, 405)
 
 
 class SpotInputTests(TestCase):

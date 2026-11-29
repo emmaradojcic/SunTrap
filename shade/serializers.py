@@ -14,7 +14,7 @@ from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .models import Spot, Stroll
-from .services import metric_length
+from .services import ROUTE_MODES, metric_length
 
 User = get_user_model()
 
@@ -157,6 +157,36 @@ class StrollCheckSerializer(serializers.Serializer):
 
     def validate_path(self, value):
         return validate_stroll_path(value)
+
+
+@extend_schema_field({
+    "type": "object",
+    "description": "A GeoJSON MultiPoint: start, any stops, and end, in walking order, longitude first.",
+    "properties": {
+        "type": {"type": "string", "enum": ["MultiPoint"]},
+        "coordinates": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+    },
+    "example": {"type": "MultiPoint", "coordinates": [[-6.2603, 53.3441], [-6.2596, 53.3390]]},
+})
+class MultiPointField(GeometryField):
+    pass
+
+
+class RouteRequestSerializer(serializers.Serializer):
+    """Input for planning a walking route: {"waypoints": <GeoJSON MultiPoint>, "mode": "sunniest"}."""
+
+    waypoints = MultiPointField()
+    mode = serializers.ChoiceField(choices=ROUTE_MODES, default="quickest")
+
+    def validate_waypoints(self, value):
+        value = _to_wgs84(value)
+        if value.geom_type != "MultiPoint":
+            raise serializers.ValidationError("Waypoints must be a GeoJSON MultiPoint.")
+        if not 2 <= len(value) <= 10:
+            raise serializers.ValidationError("A route needs between 2 and 10 points.")
+        if not DUBLIN_AREA.contains(value):
+            raise serializers.ValidationError("Every point must be in County Dublin. Check longitude comes first.")
+        return [(point.x, point.y) for point in value]   # [(lon, lat), ...] for services.walking_route
 
 
 # ---------------------------------------------------------------------------

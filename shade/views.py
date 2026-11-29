@@ -9,10 +9,15 @@ Endpoints (all under /api/):
     spots/nearest-sunny/      closest sunny spots to a point
     strolls/                  your saved strolls: list, create, read, update, delete
     strolls/{id}/sunshine/    how much of a saved stroll is sunny
-    strolls/check/            how much of a route is sunny, without saving it
-    route/                    walking directions along real streets, quickest or sunniest
+    strolls/check/            how much of a route is sunny, without saving it (POST)
+    routes/                   plan walking directions along real streets, quickest or sunniest (POST)
 
-Most endpoints take ?at=2027-06-21T15:00 (Dublin time, defaults to now).
+Design rules, so every endpoint works the same way:
+    - Collections are plural nouns (spots/, strolls/, routes/). sun/ is singular: there's one sun.
+    - Sending a shape (a line or several points)? It's GeoJSON in a JSON body, with POST,
+      checked by a serializer. Just a point, a map box or a time? Query parameters, with GET.
+    - The time is always the ?at= query parameter, e.g. ?at=2027-06-21T15:00
+      (Dublin time, defaults to now).
 """
 from datetime import datetime
 
@@ -28,7 +33,7 @@ from rest_framework.views import APIView
 from . import services
 from .models import Spot, Stroll
 from .permissions import IsOwnerOrReadOnly
-from .serializers import SpotSerializer, StrollCheckSerializer, StrollSerializer
+from .serializers import RouteRequestSerializer, SpotSerializer, StrollCheckSerializer, StrollSerializer
 
 # Stops anyone asking for shadows over a huge area, which would be slow.
 MAX_BBOX_SIZE_DEG = 0.1  # roughly 7km x 11km
@@ -110,46 +115,29 @@ class ShadowsView(APIView):
         return Response(services.shadow_features(parse_time(request), parse_bbox(request)))
 
 
-def parse_waypoints(request):
-    """?points=lon,lat;lon,lat;... into [(lon, lat), ...], checked to be in County Dublin."""
-    raw = request.query_params.get("points", "")
-    waypoints = []
-    try:
-        for pair in raw.split(";"):
-            lon, lat = (float(v) for v in pair.split(","))
-            waypoints.append((lon, lat))
-    except ValueError:
-        raise ValidationError({"points": "Use points=lon,lat;lon,lat with at least two points."})
-    for lon, lat in waypoints:
-        if not (-6.55 <= lon <= -6.00 and 53.20 <= lat <= 53.65):
-            raise ValidationError({"points": "Every point must be in County Dublin. Check longitude comes first."})
-    return waypoints
-
-
 class RouteView(APIView):
     """
     Walking directions along real streets, found with pgRouting's Dijkstra
     algorithm. mode=sunniest prefers streets that are in the sun at that time.
+
+    POST, like strolls/check/, because the input is a shape (GeoJSON points)
+    sent as a JSON body. Nothing is saved.
     """
 
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
-        parameters=[
-            OpenApiParameter("points", OpenApiTypes.STR, required=True,
-                             description="Start, any stops, and end as lon,lat;lon,lat;... (2 to 10 points)."),
-            OpenApiParameter("mode", OpenApiTypes.STR, enum=list(services.ROUTE_MODES),
-                             description="quickest (default) or sunniest."),
-            AT_PARAM,
-        ],
+        parameters=[AT_PARAM],
+        request=RouteRequestSerializer,
         responses=OpenApiTypes.OBJECT,
-        summary="Walking directions, quickest or sunniest",
+        summary="Plan walking directions, quickest or sunniest",
     )
-    def get(self, request):
-        waypoints = parse_waypoints(request)
-        mode = request.query_params.get("mode", "quickest")
+    def post(self, request):
+        serializer = RouteRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
         try:
-            return Response(services.walking_route(waypoints, mode, parse_time(request)))
+            return Response(services.walking_route(data["waypoints"], data["mode"], parse_time(request)))
         except services.RoutingError as exc:
             raise ValidationError({"detail": str(exc)})
 
