@@ -53,7 +53,25 @@ def validate_stroll_path(value):
     return value
 
 
-class SpotSerializer(GeoFeatureModelSerializer):
+class GeoJSONFeatureInputMixin:
+    """
+    Check the shape of an incoming GeoJSON Feature before djangorestframework-gis
+    unpacks it. The library assumes "properties" is an object and "geometry"
+    exists; if not, it crashes with a Python error (a 500) instead of a 400.
+    """
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "properties" in data:
+            if not isinstance(data["properties"], dict):
+                raise serializers.ValidationError(
+                    {"properties": 'Must be an object, e.g. {"name": "...", "category": "bench"}.'}
+                )
+            if "geometry" not in data:
+                raise serializers.ValidationError({"geometry": "A GeoJSON Feature needs a geometry."})
+        return super().to_internal_value(data)
+
+
+class SpotSerializer(GeoJSONFeatureInputMixin, GeoFeatureModelSerializer):
     created_by = serializers.SerializerMethodField()
     is_imported = serializers.SerializerMethodField()
 
@@ -91,7 +109,7 @@ class SpotSerializer(GeoFeatureModelSerializer):
         return value
 
 
-class StrollSerializer(GeoFeatureModelSerializer):
+class StrollSerializer(GeoJSONFeatureInputMixin, GeoFeatureModelSerializer):
     created_by = serializers.SerializerMethodField()
     length_m = serializers.SerializerMethodField()
 
