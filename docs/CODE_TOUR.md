@@ -14,6 +14,16 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 4. All spatial queries run in PostGIS (database level) and are exposed through DRF endpoints (API level).
    Full list with "try it out" at `/api/docs/`.
 
+## API documentation (Swagger)
+
+| Step | File | Function / class | What it does |
+|---|---|---|---|
+| Swagger page | `suntrap/urls.py` | `SpectacularSwaggerView` | Interactive docs at `/api/docs/`, built from the schema at `/api/schema/`. |
+| Inputs | `shade/serializers.py` | `...QuerySerializer`, `RouteRequestSerializer`, `StrollCheckSerializer` | The same serializers that check input also describe it in Swagger. |
+| Outputs | `shade/schema.py` | `SunDaySerializer`, `ShadowCollectionSerializer`, `RouteResponseSerializer`, ... | Describe each calculation's answer field by field, plus `BAD_INPUT` for 400s. |
+| Linking them | `shade/views.py`, `shade/auth_views.py` | `@extend_schema(parameters=..., request=..., responses=...)` | Tells drf-spectacular which shape each endpoint takes and returns. |
+| Keeping docs honest | `shade/tests.py` | `ResponseShapeTests` | Real responses must have exactly the documented fields, and the schema must build. |
+
 ## Walking routes (quickest vs sunniest)
 
 | Step | File | Function | What it does |
