@@ -17,3 +17,7 @@ urlpatterns = [
     # Log in / log out links for the browsable API
     path("api-auth/", include("rest_framework.urls")),
 ]
+
+# JSON instead of HTML error pages for /api/ addresses (only used when DEBUG is off)
+handler404 = "shade.errors.not_found"
+handler500 = "shade.errors.server_error"

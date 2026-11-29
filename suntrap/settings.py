@@ -139,6 +139,8 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Unexpected errors become a JSON 500 (and get logged) instead of an HTML page.
+    "EXCEPTION_HANDLER": "shade.errors.api_exception_handler",
 }
 
 # --- API documentation (Swagger / OpenAPI) ---
