@@ -1,10 +1,13 @@
+from datetime import datetime
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import Point, Polygon
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Spot
+from . import services
+from .models import Building, Spot
 from .schema import (
     NearestSpotCollectionSerializer,
     ShadowCollectionSerializer,
@@ -197,3 +200,99 @@ class ErrorResponseTests(TestCase):
         response = self.client.get("/api/spots/999999/")
         self.assertEqual(response.status_code, 404)
         self.assertIn("detail", response.json())
+
+
+# ---------------------------------------------------------------------------
+# Shadow logic, with real geometry
+# ---------------------------------------------------------------------------
+
+def itm_point(x, y):
+    """A point given in Irish Grid metres, returned in WGS84 like the database stores it."""
+    return Point(x, y, srid=2157).transform(4326, clone=True)
+
+
+def itm_polygon(corners):
+    return Polygon(corners + [corners[0]], srid=2157).transform(4326, clone=True)
+
+
+# Somewhere central in Dublin, in Irish Grid metres
+CX, CY = Point(-6.26, 53.34, srid=4326).transform(2157, clone=True).coords
+
+# Midsummer, about solar noon: the sun is high (about 60 degrees) and due south,
+# so a 20m building casts a shadow about 12m long pointing north.
+MIDSUMMER_NOON = datetime(2027, 6, 21, 13, 30)
+NIGHT = datetime(2027, 12, 21, 2, 0)
+
+
+class SpotsInSunTests(TestCase):
+    """services.spots_in_sun and nearest_sunny_spots around one 20m x 20m, 20m tall building."""
+
+    def setUp(self):
+        Building.objects.create(
+            footprint=itm_polygon([(CX - 10, CY - 10), (CX + 10, CY - 10), (CX + 10, CY + 10), (CX - 10, CY + 10)]),
+            height_m=20,
+        )
+        self.north_close = self.spot("5m north of the building", 0, 15)    # inside the shadow
+        self.north_far = self.spot("40m north of the building", 0, 50)     # beyond the shadow
+        self.south = self.spot("5m south of the building", 0, -15)         # sun side
+        self.inside = self.spot("Pub inside the building", 0, 0)           # own roof doesn't count
+
+    def spot(self, name, dx, dy):
+        return Spot.objects.create(name=name, category="bench", location=itm_point(CX + dx, CY + dy))
+
+    def in_sun(self, when):
+        sun = services.sun_position(when)
+        bbox = services.bbox_around(-6.26, 53.34, 500)
+        return {s.id: s.in_sun for s in services.spots_in_sun(sun, bbox)}
+
+    def test_shadow_falls_north_at_midday(self):
+        result = self.in_sun(MIDSUMMER_NOON)
+        self.assertFalse(result[self.north_close.id])
+        self.assertTrue(result[self.north_far.id])
+        self.assertTrue(result[self.south.id])
+        self.assertTrue(result[self.inside.id])
+
+    def test_everything_is_shaded_at_night(self):
+        self.assertFalse(any(self.in_sun(NIGHT).values()))
+
+    def test_nearest_sunny_skips_shaded_spots(self):
+        sun = services.sun_position(MIDSUMMER_NOON)
+        nearest = list(services.nearest_sunny_spots(sun, -6.26, 53.34, radius_m=100, limit=5))
+        names = [s.name for s in nearest]
+        self.assertNotIn(self.north_close.name, names)
+        self.assertEqual(names[0], self.inside.name)                       # 0m away
+        self.assertEqual(nearest[1].name, self.south.name)
+        self.assertAlmostEqual(nearest[1].distance.m, 15, delta=0.5)       # ST_Distance in metres
+
+    def test_nearest_sunny_respects_the_radius(self):
+        sun = services.sun_position(MIDSUMMER_NOON)
+        names = [s.name for s in services.nearest_sunny_spots(sun, -6.26, 53.34, radius_m=20, limit=5)]
+        self.assertNotIn(self.north_far.name, names)                       # 50m away: outside ST_DWithin
+
+
+class CourtyardTests(TestCase):
+    """
+    A U-shaped building, open to the south. A bench in the courtyard has nothing
+    between it and the midday sun, so it's sunny, even though it's inside the
+    building's convex hull (the old SQL version counted that as shade).
+    """
+
+    def test_courtyard_open_to_the_sun_is_sunny(self):
+        u_shape = [(-15, -15), (-5, -15), (-5, 5), (5, 5), (5, -15), (15, -15), (15, 15), (-15, 15)]
+        Building.objects.create(footprint=itm_polygon([(CX + x, CY + y) for x, y in u_shape]), height_m=10)
+        bench = Spot.objects.create(name="Courtyard bench", category="bench", location=itm_point(CX, CY - 10))
+
+        sun = services.sun_position(MIDSUMMER_NOON)
+        spots = services.spots_in_sun(sun, services.bbox_around(-6.26, 53.34, 500))
+        self.assertTrue(spots.get(id=bench.id).in_sun)
+
+
+class SunnySpotsEndpointTests(TestCase):
+    """spots/sunny/ answers with the same GeoJSON properties as /api/spots/, plus in_sun."""
+
+    def test_same_properties_as_the_spot_list(self):
+        Spot.objects.create(name="Bench", category="bench", location=Point(-6.26, 53.34, srid=4326))
+        client = APIClient()
+        listed = client.get("/api/spots/").json()["features"][0]["properties"]
+        sunny = client.get("/api/spots/sunny/", {"at": "2027-06-21T13:30"}).json()["features"][0]["properties"]
+        self.assertEqual(set(sunny), set(listed) | {"in_sun"})
