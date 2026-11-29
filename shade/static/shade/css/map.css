@@ -572,6 +572,67 @@ body {
   .clock { font-size: 2.2rem; }
 }
 
+/* ---------- Phones on their side (e.g. 740x360): slim sidebar on the left ---------- */
+/* Comes after the portrait rules so it wins on small landscape phones (e.g. 568x320) too. */
+
+@media (max-height: 500px) and (orientation: landscape) {
+  body {
+    display: block;
+    height: 100%;
+  }
+  #map {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+  }
+  .panel {
+    position: fixed;
+    top: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: min(300px, 45vw);
+    max-height: none;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border-width: 1px;
+  }
+  .brand { font-size: 1.2rem; }
+  .panel-head { margin-bottom: 4px; }
+  .clock { font-size: 1.8rem; }
+  .daylight { margin: 8px 0 2px; }
+  .date-row, .sun-line { margin-top: 8px; }
+  .filters { margin-top: 10px; padding-top: 8px; }
+  .legend { margin-top: 8px; }
+  .actions, .stroll, .saved, .nearby { margin-top: 10px; }
+  .stroll { padding: 10px; }
+
+  /* Centre the drawing/placing banner over the map, not over the sidebar */
+  .placing {
+    left: calc(50% + min(150px, 22.5vw) + 4px);
+    max-width: calc(100vw - min(300px, 45vw) - 32px);
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 16px;
+  }
+}
+
+/* ---------- Phones: hide/show the panel ---------- */
+
+.panel-hide, .panel-show { display: none; }
+
+@media (max-width: 640px), (max-height: 500px) and (orientation: landscape) {
+  .panel-hide { display: inline; margin-right: auto; }
+  .panel-show {
+    position: fixed;
+    left: 12px;
+    bottom: 24px;   /* clear of the OpenStreetMap credit line */
+    z-index: 1000;
+    box-shadow: 0 6px 18px rgba(38, 48, 79, 0.3);
+  }
+  body.panel-collapsed .panel { display: none; }
+  body.panel-collapsed .panel-show { display: inline-block; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #map, #map .leaflet-tile-pane { transition: none; }
 }
