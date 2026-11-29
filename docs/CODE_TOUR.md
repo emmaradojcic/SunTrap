@@ -54,6 +54,17 @@ Tests: `RouteValidationTests` in `shade/tests.py`.
 
 Tests: `SpotInputTests` and `QueryParameterTests` in `shade/tests.py`.
 
+## Errors
+
+| Kind | File | Function | What the caller gets |
+|---|---|---|---|
+| Bad input | serializers (above) | `ValidationError` | 400, `{"field": ["message"]}` |
+| Problem we can explain | `shade/services.py` → `shade/views.py` | `RoutingError` → `RouteView.post` | 400, `{"detail": "message"}` |
+| Anything unexpected | `shade/errors.py` | `api_exception_handler` (set as `EXCEPTION_HANDLER` in `suntrap/settings.py`) | 500, `{"detail": "Something went wrong..."}`. Full traceback goes to `docker compose logs web`, never to the caller. |
+| Unknown `/api/` address | `shade/errors.py` | `not_found`, `server_error` (`handler404`/`handler500` in `suntrap/urls.py`) | JSON 404/500 for `/api/...`. Normal pages keep Django's HTML pages. |
+
+Tests: `ErrorResponseTests` in `shade/tests.py`.
+
 ## Responsive layout
 
 | Screen | File | Where | What it does |
