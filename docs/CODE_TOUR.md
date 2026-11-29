@@ -17,3 +17,13 @@ Search for the function name (Ctrl+Shift+F in VS Code) to jump straight to it.
 **Errors:** problems we can explain (same start and end, too far, no route found) raise
 `RoutingError` in `services.py`, and `RouteView` sends it back as a 400 with a message.
 Tests: `RouteValidationTests` in `shade/tests.py`.
+
+## Checking incoming data (spots and strolls)
+
+| Step | File | Function | What it does |
+|---|---|---|---|
+| GeoJSON shape | `shade/serializers.py` | `GeoJSONFeatureInputMixin.to_internal_value` | Before the GeoJSON library unpacks a Feature, checks `properties` is an object and `geometry` exists. Otherwise a 400 (the library would crash with a 500). |
+| Spot fields | `shade/serializers.py` | `SpotSerializer.validate_name`, `validate_location` | Name not blank. Location is a Point inside County Dublin. |
+| Stroll path | `shade/serializers.py` | `validate_stroll_path` | A LineString in Dublin, 20 m to 10 km long. Shared by saved strolls and `/api/strolls/check/`. |
+
+Tests: `SpotInputTests` in `shade/tests.py`.
