@@ -3,6 +3,13 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from .models import Spot
+from .schema import (
+    NearestSpotCollectionSerializer,
+    ShadowCollectionSerializer,
+    SunDaySerializer,
+    SunnySpotCollectionSerializer,
+    UserInfoSerializer,
+)
 
 
 class RouteValidationTests(TestCase):
@@ -121,3 +128,42 @@ class QueryParameterTests(TestCase):
         response = self.client.get("/api/spots/", {"category": "rooftop"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("category", response.json())
+
+
+class ResponseShapeTests(TestCase):
+    """The real answers have exactly the fields the Swagger docs (shade/schema.py) promise."""
+
+    NIGHT = "2027-12-21T02:00"   # sun down, so these work on the empty test database
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def assertMatchesSchema(self, data, serializer_class):
+        self.assertEqual(set(data), set(serializer_class().fields), serializer_class.__name__)
+
+    def test_sun(self):
+        data = self.client.get("/api/sun/", {"at": self.NIGHT}).json()
+        self.assertMatchesSchema(data, SunDaySerializer)
+
+    def test_shadows(self):
+        data = self.client.get("/api/shadows/", {"at": self.NIGHT}).json()
+        self.assertMatchesSchema(data, ShadowCollectionSerializer)
+
+    def test_sunny_spots(self):
+        data = self.client.get("/api/spots/sunny/", {"at": self.NIGHT}).json()
+        self.assertMatchesSchema(data, SunnySpotCollectionSerializer)
+
+    def test_nearest_sunny(self):
+        data = self.client.get("/api/spots/nearest-sunny/", {"at": self.NIGHT, "lat": 53.34, "lon": -6.26}).json()
+        self.assertMatchesSchema(data, NearestSpotCollectionSerializer)
+
+    def test_who_am_i(self):
+        data = self.client.get("/api/auth/me/").json()
+        self.assertMatchesSchema(data, UserInfoSerializer)
+
+    def test_swagger_schema_builds(self):
+        response = self.client.get("/api/schema/", {"format": "json"})
+        self.assertEqual(response.status_code, 200)
+        components = response.json()["components"]["schemas"]
+        for name in ("SunDay", "ShadowCollection", "RouteResponse", "Sunshine", "RouteRequest"):
+            self.assertIn(name, components)
