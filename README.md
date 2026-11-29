@@ -304,7 +304,7 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 ## Known issues and limitations
 
 - **Building heights are mostly estimates.** Only 19 buildings have a height tag in OpenStreetMap and 1,104 have a floor count. The other 2,164 (66%) use a 12m default, so their shadows are approximate.
-- **Shadow shapes are simplified.** The convex hull slightly overestimates shadows for L-shaped and U-shaped buildings.
+- **Shadow shapes are simplified.** The convex hull slightly overestimates shadows for L-shaped and U-shaped buildings, so drawn shadows fill courtyards. The spot sun/shade check mostly avoids this: it only counts buildings whose real footprint lies between the spot and the sun.
 - **Only buildings cast shadows.** Trees, terrain and clouds are ignored. A cloudy-weather check using a weather API is planned for CA2.
 - **The coverage area is fixed.** It runs roughly from Temple Bar and O'Connell Bridge to St Stephen's Green and Merrion Square. Shadows stop at the edge of this area.
 - **Spots inside buildings.** OSM often places a pub as a point inside its own building. That building's shadow is ignored for that spot, which is usually right for beer gardens and terraces but not always.
