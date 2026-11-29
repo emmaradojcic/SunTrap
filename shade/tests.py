@@ -78,3 +78,46 @@ class SpotInputTests(TestCase):
         response = self.client.post("/api/spots/", body, format="json")
         self.assertEqual(response.status_code, 201, response.content)
         self.assertTrue(Spot.objects.filter(name="Test bench").exists())
+
+
+class QueryParameterTests(TestCase):
+    """Query parameters are checked by serializers: bad ones get a 400 naming the parameter."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_sun_at_midsummer_noon(self):
+        response = self.client.get("/api/sun/", {"at": "2027-06-21T13:00"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["is_up"])
+        self.assertTrue(response.json()["time"].startswith("2027-06-21T13:00"))   # still Dublin time
+
+    def test_bad_time_is_a_400(self):
+        response = self.client.get("/api/sun/", {"at": "next tuesday"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("at", response.json())
+
+    def test_bbox_too_large_is_a_400(self):
+        response = self.client.get("/api/shadows/", {"bbox": "-6.5,53.2,-6.0,53.6"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("bbox", response.json())
+
+    def test_bbox_not_numbers_is_a_400(self):
+        response = self.client.get("/api/spots/sunny/", {"bbox": "a,b,c,d"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("bbox", response.json())
+
+    def test_nearest_sunny_needs_lat_and_lon(self):
+        response = self.client.get("/api/spots/nearest-sunny/", {"lon": "-6.26"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("lat", response.json())
+
+    def test_nearest_sunny_radius_out_of_range(self):
+        response = self.client.get("/api/spots/nearest-sunny/", {"lat": "53.34", "lon": "-6.26", "radius": "99999"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("radius", response.json())
+
+    def test_unknown_category_is_a_400(self):
+        response = self.client.get("/api/spots/", {"category": "rooftop"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("category", response.json())

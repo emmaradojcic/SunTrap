@@ -14,7 +14,7 @@ from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .models import Spot, Stroll
-from .services import ROUTE_MODES, metric_length
+from .services import DEFAULT_BBOX, ROUTE_MODES, metric_length
 
 User = get_user_model()
 
@@ -25,6 +25,9 @@ DUBLIN_AREA.srid = 4326
 
 MIN_STROLL_LENGTH_M = 20
 MAX_STROLL_LENGTH_M = 10_000
+
+# Stops anyone asking for shadows over a huge area, which would be slow.
+MAX_BBOX_SIZE_DEG = 0.1  # roughly 7km x 11km
 
 
 def _to_wgs84(geom):
@@ -187,6 +190,66 @@ class RouteRequestSerializer(serializers.Serializer):
         if not DUBLIN_AREA.contains(value):
             raise serializers.ValidationError("Every point must be in County Dublin. Check longitude comes first.")
         return [(point.x, point.y) for point in value]   # [(lon, lat), ...] for services.walking_route
+
+
+# ---------------------------------------------------------------------------
+# Query parameters
+#
+# Each GET endpoint checks its ?query=parameters with one of these, the same way
+# request bodies are checked. drf-spectacular reads them too, so the Swagger
+# docs always list exactly what the code accepts.
+# ---------------------------------------------------------------------------
+
+class BBoxField(serializers.CharField):
+    """A map area as west,south,east,north in degrees, turned into a tuple of four floats."""
+
+    def to_internal_value(self, data):
+        text = super().to_internal_value(data)
+        try:
+            west, south, east, north = (float(v) for v in text.split(","))
+        except ValueError:
+            raise serializers.ValidationError("Use bbox=west,south,east,north in degrees.")
+        if west >= east or south >= north:
+            raise serializers.ValidationError("West must be less than east, and south less than north.")
+        if east - west > MAX_BBOX_SIZE_DEG or north - south > MAX_BBOX_SIZE_DEG:
+            raise serializers.ValidationError("That area is too large. Zoom in on the map.")
+        return west, south, east, north
+
+
+class AtQuerySerializer(serializers.Serializer):
+    """?at= : the moment to work out the sun for."""
+
+    at = serializers.DateTimeField(
+        required=False,
+        help_text="Date and time in Dublin, e.g. 2027-06-21T15:00. Defaults to now.",
+    )
+
+
+class AreaQuerySerializer(AtQuerySerializer):
+    """?at= and ?bbox= : a moment and a map area."""
+
+    bbox = BBoxField(
+        required=False,
+        default=DEFAULT_BBOX,
+        help_text="Map area as west,south,east,north, e.g. -6.27,53.336,-6.248,53.349. Defaults to the demo area.",
+    )
+
+
+class NearestSunnyQuerySerializer(AtQuerySerializer):
+    """Where you are, and how far you'd walk for some sun."""
+
+    lat = serializers.FloatField(min_value=53.20, max_value=53.65, help_text="Your latitude (County Dublin).")
+    lon = serializers.FloatField(min_value=-6.55, max_value=-6.00, help_text="Your longitude (County Dublin).")
+    radius = serializers.IntegerField(min_value=50, max_value=3000, default=800,
+                                      help_text="Search radius in metres.")
+    limit = serializers.IntegerField(min_value=1, max_value=20, default=5, help_text="Maximum results.")
+
+
+class SpotListQuerySerializer(serializers.Serializer):
+    """Filters for the spot list. Both are optional."""
+
+    category = serializers.ChoiceField(choices=Spot.CATEGORIES, required=False)
+    bbox = BBoxField(required=False, help_text="Only spots inside west,south,east,north.")
 
 
 # ---------------------------------------------------------------------------

@@ -18,12 +18,12 @@ Design rules, so every endpoint works the same way:
       checked by a serializer. Just a point, a map box or a time? Query parameters, with GET.
     - The time is always the ?at= query parameter, e.g. ?at=2027-06-21T15:00
       (Dublin time, defaults to now).
+    - Every input, body or query parameters, is checked by a serializer (see serializers.py),
+      so bad input always gets a 400 with a message for the field that's wrong.
 """
-from datetime import datetime
-
 from django.contrib.gis.geos import Polygon
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -33,64 +33,23 @@ from rest_framework.views import APIView
 from . import services
 from .models import Spot, Stroll
 from .permissions import IsOwnerOrReadOnly
-from .serializers import RouteRequestSerializer, SpotSerializer, StrollCheckSerializer, StrollSerializer
-
-# Stops anyone asking for shadows over a huge area, which would be slow.
-MAX_BBOX_SIZE_DEG = 0.1  # roughly 7km x 11km
-
-
-# ---------------------------------------------------------------------------
-# Query parameter helpers. Each one turns bad input into a clear 400 error.
-# ---------------------------------------------------------------------------
-
-def parse_time(request):
-    raw = request.query_params.get("at")
-    if not raw:
-        return None  # services treat None as "now"
-    try:
-        return datetime.fromisoformat(raw)
-    except ValueError:
-        raise ValidationError({"at": "Use ISO format, for example 2027-06-21T15:00."})
-
-
-def parse_bbox(request, default=services.DEFAULT_BBOX):
-    raw = request.query_params.get("bbox")
-    if not raw:
-        return default
-    try:
-        west, south, east, north = (float(v) for v in raw.split(","))
-    except ValueError:
-        raise ValidationError({"bbox": "Use bbox=west,south,east,north in degrees."})
-    if west >= east or south >= north:
-        raise ValidationError({"bbox": "West must be less than east, and south less than north."})
-    if east - west > MAX_BBOX_SIZE_DEG or north - south > MAX_BBOX_SIZE_DEG:
-        raise ValidationError({"bbox": "That area is too large. Zoom in on the map."})
-    return west, south, east, north
-
-
-def parse_number(request, name, minimum, maximum, default=None, cast=float):
-    raw = request.query_params.get(name)
-    if raw is None:
-        if default is None:
-            raise ValidationError({name: "This parameter is required."})
-        return default
-    try:
-        value = cast(raw)
-    except ValueError:
-        raise ValidationError({name: "Must be a number."})
-    if not minimum <= value <= maximum:
-        raise ValidationError({name: f"Must be between {minimum} and {maximum}."})
-    return value
-
-
-AT_PARAM = OpenApiParameter(
-    "at", OpenApiTypes.DATETIME,
-    description="Date and time in Dublin, e.g. 2027-06-21T15:00. Defaults to now.",
+from .serializers import (
+    AreaQuerySerializer,
+    AtQuerySerializer,
+    NearestSunnyQuerySerializer,
+    RouteRequestSerializer,
+    SpotListQuerySerializer,
+    SpotSerializer,
+    StrollCheckSerializer,
+    StrollSerializer,
 )
-BBOX_PARAM = OpenApiParameter(
-    "bbox", OpenApiTypes.STR,
-    description="Map area as west,south,east,north, e.g. -6.27,53.336,-6.248,53.349. Defaults to the demo area.",
-)
+
+
+def validated_query(request, serializer_class):
+    """Check the request's ?query=parameters with a serializer. Bad input raises a 400."""
+    serializer = serializer_class(data=request.query_params)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data
 
 
 # ---------------------------------------------------------------------------
@@ -100,20 +59,27 @@ BBOX_PARAM = OpenApiParameter(
 class SunView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(parameters=[AT_PARAM], responses=OpenApiTypes.OBJECT, summary="Sun position, sunrise and sunset")
+    @extend_schema(parameters=[AtQuerySerializer], responses=OpenApiTypes.OBJECT,
+                   summary="Sun position, sunrise and sunset")
     def get(self, request):
-        sun = services.sun_position(parse_time(request))
+        query = validated_query(request, AtQuerySerializer)
+        sun = services.sun_position(query.get("at"))
         return Response({**sun.as_dict(), **services.sun_times(sun.when)})
 
 
 class ShadowsView(APIView):
     permission_classes = [permissions.AllowAny]
 
-    @extend_schema(parameters=[AT_PARAM, BBOX_PARAM], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AreaQuerySerializer], responses=OpenApiTypes.OBJECT,
                    summary="Building shadows as GeoJSON")
     def get(self, request):
-        return Response(services.shadow_features(parse_time(request), parse_bbox(request)))
+        query = validated_query(request, AreaQuerySerializer)
+        return Response(services.shadow_features(query.get("at"), query["bbox"]))
 
+
+# ---------------------------------------------------------------------------
+# Walking routes
+# ---------------------------------------------------------------------------
 
 class RouteView(APIView):
     """
@@ -127,17 +93,18 @@ class RouteView(APIView):
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
-        parameters=[AT_PARAM],
+        parameters=[AtQuerySerializer],
         request=RouteRequestSerializer,
         responses=OpenApiTypes.OBJECT,
         summary="Plan walking directions, quickest or sunniest",
     )
     def post(self, request):
+        query = validated_query(request, AtQuerySerializer)
         serializer = RouteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         try:
-            return Response(services.walking_route(data["waypoints"], data["mode"], parse_time(request)))
+            return Response(services.walking_route(data["waypoints"], data["mode"], query.get("at")))
         except services.RoutingError as exc:
             raise ValidationError({"detail": str(exc)})
 
@@ -155,10 +122,7 @@ class SpotViewSet(viewsets.ModelViewSet):
     serializer_class = SpotSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
 
-    @extend_schema(parameters=[
-        OpenApiParameter("category", OpenApiTypes.STR, enum=[c for c, _ in Spot.CATEGORIES]),
-        BBOX_PARAM,
-    ])
+    @extend_schema(parameters=[SpotListQuerySerializer])
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
@@ -167,47 +131,31 @@ class SpotViewSet(viewsets.ModelViewSet):
         if self.action != "list":
             return queryset
 
-        category = self.request.query_params.get("category")
-        if category:
-            valid = {c for c, _ in Spot.CATEGORIES}
-            if category not in valid:
-                raise ValidationError({"category": f"Choose one of: {', '.join(sorted(valid))}."})
-            queryset = queryset.filter(category=category)
-
-        if "bbox" in self.request.query_params:
-            area = Polygon.from_bbox(parse_bbox(self.request))
+        query = validated_query(self.request, SpotListQuerySerializer)
+        if "category" in query:
+            queryset = queryset.filter(category=query["category"])
+        if "bbox" in query:
+            area = Polygon.from_bbox(query["bbox"])
             area.srid = 4326
             queryset = queryset.filter(location__intersects=area)
-
         return queryset
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    @extend_schema(parameters=[AT_PARAM, BBOX_PARAM], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AreaQuerySerializer], responses=OpenApiTypes.OBJECT,
                    summary="All spots, each marked in sun or in shade")
     @action(detail=False, methods=["get"])
     def sunny(self, request):
-        return Response(services.spots_with_sun(parse_time(request), parse_bbox(request)))
+        query = validated_query(request, AreaQuerySerializer)
+        return Response(services.spots_with_sun(query.get("at"), query["bbox"]))
 
-    @extend_schema(
-        parameters=[
-            OpenApiParameter("lat", OpenApiTypes.FLOAT, required=True),
-            OpenApiParameter("lon", OpenApiTypes.FLOAT, required=True),
-            OpenApiParameter("radius", OpenApiTypes.INT, description="Search radius in metres (50-3000, default 800)."),
-            OpenApiParameter("limit", OpenApiTypes.INT, description="Maximum results (1-20, default 5)."),
-            AT_PARAM,
-        ],
-        responses=OpenApiTypes.OBJECT,
-        summary="Nearest spots that are in the sun",
-    )
+    @extend_schema(parameters=[NearestSunnyQuerySerializer], responses=OpenApiTypes.OBJECT,
+                   summary="Nearest spots that are in the sun")
     @action(detail=False, methods=["get"], url_path="nearest-sunny")
     def nearest_sunny(self, request):
-        lat = parse_number(request, "lat", 53.20, 53.65)
-        lon = parse_number(request, "lon", -6.55, -6.00)
-        radius = parse_number(request, "radius", 50, 3000, default=800, cast=int)
-        limit = parse_number(request, "limit", 1, 20, default=5, cast=int)
-        return Response(services.nearest_sunny_spots(lon, lat, parse_time(request), radius, limit))
+        q = validated_query(request, NearestSunnyQuerySerializer)
+        return Response(services.nearest_sunny_spots(q["lon"], q["lat"], q.get("at"), q["radius"], q["limit"]))
 
 
 # ---------------------------------------------------------------------------
@@ -228,17 +176,19 @@ class StrollViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
-    @extend_schema(parameters=[AT_PARAM], responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AtQuerySerializer], responses=OpenApiTypes.OBJECT,
                    summary="How much of a saved stroll is in the sun")
     @action(detail=True, methods=["get"])
     def sunshine(self, request, pk=None):
+        query = validated_query(request, AtQuerySerializer)
         stroll = self.get_object()
-        return Response(services.stroll_sunshine(stroll.path, parse_time(request)))
+        return Response(services.stroll_sunshine(stroll.path, query.get("at")))
 
-    @extend_schema(parameters=[AT_PARAM], request=StrollCheckSerializer, responses=OpenApiTypes.OBJECT,
+    @extend_schema(parameters=[AtQuerySerializer], request=StrollCheckSerializer, responses=OpenApiTypes.OBJECT,
                    summary="Check a route's sunshine without saving it")
     @action(detail=False, methods=["post"], permission_classes=[permissions.AllowAny])
     def check(self, request):
+        query = validated_query(request, AtQuerySerializer)
         serializer = StrollCheckSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return Response(services.stroll_sunshine(serializer.validated_data["path"], parse_time(request)))
+        return Response(services.stroll_sunshine(serializer.validated_data["path"], query.get("at")))
