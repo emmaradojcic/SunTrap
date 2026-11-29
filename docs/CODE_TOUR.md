@@ -27,3 +27,12 @@ Tests: `RouteValidationTests` in `shade/tests.py`.
 | Stroll path | `shade/serializers.py` | `validate_stroll_path` | A LineString in Dublin, 20 m to 10 km long. Shared by saved strolls and `/api/strolls/check/`. |
 
 Tests: `SpotInputTests` in `shade/tests.py`.
+
+## Responsive layout
+
+| Screen | File | Where | What it does |
+|---|---|---|---|
+| Desktop | `shade/static/shade/css/map.css` | `.panel` | Floating panel, bottom-left, over a full-screen map. |
+| Phone, portrait | `map.css` | `@media (max-width: 640px)` | Map on top, panel underneath (stacked). |
+| Phone, landscape | `map.css` | `@media (max-height: 500px) and (orientation: landscape)` | Slim, compact sidebar on the left, full height. The drawing banner centres over the map. |
+| Hide/show panel | `map.css` + `shade/static/shade/js/map.js` | `.panel-collapsed`, `setPanelOpen` | Phones only: "Hide controls" gives the map the whole screen, "Show controls" brings the panel back. `map.invalidateSize()` makes Leaflet re-measure the map. |
