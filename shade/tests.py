@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -167,3 +169,31 @@ class ResponseShapeTests(TestCase):
         components = response.json()["components"]["schemas"]
         for name in ("SunDay", "ShadowCollection", "RouteResponse", "Sunshine", "RouteRequest"):
             self.assertIn(name, components)
+
+
+class ErrorResponseTests(TestCase):
+    """Errors are JSON, and unexpected ones are logged without leaking details."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_unexpected_error_is_a_json_500(self):
+        # Pretend the sun calculation crashes with a plain Python error
+        with mock.patch("shade.services.sun_position", side_effect=RuntimeError("secret internals")):
+            with self.assertLogs("shade", level="ERROR") as logs:
+                response = self.client.get("/api/sun/")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertIn("detail", response.json())
+        self.assertNotIn("secret internals", response.content.decode())   # caller doesn't see it...
+        self.assertIn("secret internals", " ".join(logs.output))          # ...but the server log does
+
+    def test_unknown_api_address_is_a_json_404(self):
+        response = self.client.get("/api/no-such-thing/")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("detail", response.json())
+
+    def test_missing_spot_is_a_json_404(self):
+        response = self.client.get("/api/spots/999999/")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("detail", response.json())
