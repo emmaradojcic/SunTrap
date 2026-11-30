@@ -13,8 +13,8 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 3. The time is always the `?at=` query parameter, e.g. `?at=2027-06-21T15:00`.
 4. All spatial queries run in PostGIS (database level) and are exposed through DRF endpoints (API level).
    Full list with "try it out" at `/api/docs/`.
-5. Queries are written with the GeoDjango ORM, not raw SQL. The only exception is pgRouting's
-   `pgr_dijkstra` (see "Walking routes" below).
+5. Queries are written with the GeoDjango ORM, not raw SQL. The only exceptions are pgRouting's
+   functions (`pgr_dijkstra`, `pgr_drivingDistance`, `pgr_connectedComponents`), which Django has no equivalent for.
 
 ## API documentation (Swagger)
 
@@ -36,13 +36,26 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 | In sun or shade? | `shade/services.py` | `spots_in_sun` | `in_sun = ~Exists(buildings that cross the sun ray AND whose shadow covers the spot AND that aren't the spot's own building)`. The sun-ray test uses the GiST index on footprints. |
 | Nearest sunny | `shade/services.py` | `nearest_sunny_spots` | `spots_in_sun(...).filter(in_sun=True, location_itm__dwithin=(here, D(m=radius)))`, `.annotate(distance=Distance(...))`, ordered by distance: ST_DWithin + ST_Distance. |
 | Sunshine along a walk | `shade/services.py` | `stroll_sunshine` | One query on `building_shadows`: shadows touching the walk, merged (`Union`), intersected with the walk (`Intersection`), line parts kept (`CollectionExtract`). Its length (in metres) is the shaded part. Used by `strolls/{id}/sunshine/`, `strolls/check/` and every route. |
-| Missing PostGIS functions | `shade/geofuncs.py` | `ConvexHull`, `CollectPair`, `CollectionExtract`, `MakeLine` | Tiny `GeoFunc` classes, so ST_ConvexHull, ST_Collect, ST_CollectionExtract and ST_MakeLine work in QuerySets. |
+| Missing PostGIS functions | `shade/geofuncs.py` | `Buffer`, `ConvexHull`, `CollectPair`, `CollectionExtract`, `MakeLine` | Tiny `GeoFunc` classes, so ST_Buffer, ST_ConvexHull, ST_Collect, ST_CollectionExtract and ST_MakeLine work in QuerySets. |
 | Output | `shade/serializers.py` | `SunnySpotSerializer`, `NearestSpotSerializer` | Same GeoJSON as `/api/spots/` (`SpotSerializer`) plus `in_sun` / `distance_m`. |
 | Endpoints | `shade/views.py` | `SpotViewSet.sunny`, `SpotViewSet.nearest_sunny` | Check the query, get the sun, run the QuerySet, serialize, add `sun` (and `summary`). |
 
 Speed on the real data (406 spots): `spots/sunny/` went from about 1.1 s to about 0.18 s, because each spot only
 checks buildings between it and the sun instead of every shadow on the map.
 Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFeaturesTests`, `StrollSunshineTests` in `shade/tests.py`.
+
+## Walking area ("where can I get to in 5 minutes?")
+
+| Step | File | Function | What it does |
+|---|---|---|---|
+| Front end | `shade/static/shade/js/map.js` | `findWalkArea` | After you drop a pin, the "Walking area" menu (5/10/15 min) fetches the area, draws it as a dashed yellow shape, and says how many spots in it are sunny. |
+| Endpoint | `shade/views.py` | `SpotViewSet.within_walk` | `GET /api/spots/within-walk/?lat=&lon=&minutes=&at=`, checked by `WalkAreaQuerySerializer` (minutes 1–15). |
+| Reachable streets | `shade/services.py` | `walk_area` | Snaps the pin to a junction (`_nearest_junction`), then **`pgr_drivingDistance`** finds every junction within minutes × 80 m along the streets. |
+| The area | `shade/services.py` | `walk_area` | ORM: the streets between those junctions, each widened by 30 m with **`ST_Buffer`** (`Buffer` in `geofuncs.py`) and merged with `Union`. Buffering each street and then merging is about 30× faster than merging first (0.35 s against 10 s for 10 minutes). |
+| Spots inside | `shade/services.py` | `spots_in_walk_area` | `spots_in_sun(...)` filtered with `location__intersects=area` (ST_Intersects). |
+| Shared output | `shade/views.py` | `sunny_collection` | Same GeoJSON and summary as `spots/sunny/`. |
+
+Tests: `WalkAreaTests` in `shade/tests.py`.
 
 ## Walking routes (quickest vs sunniest)
 

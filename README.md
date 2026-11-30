@@ -275,6 +275,7 @@ Most endpoints take `?at=2027-06-21T15:00` (Dublin time, defaults to now) and `?
 | DELETE | `/api/spots/{id}/` | Owner or admin | Delete a spot |
 | GET | `/api/spots/sunny/` | Anyone | Every spot in view with `in_sun`, plus a summary count |
 | GET | `/api/spots/nearest-sunny/` | Anyone | Closest sunny spots to `lat`, `lon` (`radius`, `limit`) |
+| GET | `/api/spots/within-walk/` | Anyone | The area you can walk to from `lat`, `lon` in `minutes` (1-15), and the spots in it, sunny or not |
 | POST | `/api/routes/` | Anyone | Walking directions. Body: `{"waypoints": <GeoJSON MultiPoint, 2-10 points>, "mode": "quickest" or "sunniest"}` |
 | POST | `/api/strolls/check/` | Anyone | How much of a given LineString is sunny |
 | GET / POST | `/api/strolls/` | Logged in | Your saved strolls, or save one |
