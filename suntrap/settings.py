@@ -17,12 +17,22 @@ import os
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+# Every secret and every setting that differs between a laptop and the cloud comes
+# from environment variables (the .env file, which is never committed).
+# Production checklist: https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+# Check it with: python manage.py check --deploy
+
+
+def env_list(name, default=""):
+    """A comma-separated environment variable as a list, ignoring blanks."""
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
 
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
-DEBUG = os.environ.get("DJANGO_DEBUG", "False") == "True"
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost").split(",")
+DEBUG = os.environ.get("DJANGO_DEBUG", "False") == "True"   # off unless .env says True
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost")
+# The site's own https:// address in production, so logins and saves pass the CSRF check
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 # Application definition
 
@@ -42,6 +52,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves the CSS, JS and images (static files) when DEBUG is off. Must come right after SecurityMiddleware.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -81,6 +93,10 @@ DATABASES = {
         "PASSWORD": os.environ["POSTGRES_PASSWORD"],
         "HOST": os.environ.get("POSTGRES_HOST", "db"),
         "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+        # Keep database connections open for a minute instead of reconnecting on every request,
+        # and check a kept connection still works before using it.
+        "CONN_MAX_AGE": 60,
+        "CONN_HEALTH_CHECKS": True,
     }
 }
 
@@ -119,15 +135,29 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Where `python manage.py collectstatic` gathers every static file for WhiteNoise to serve.
+# In production that happens while the Docker image is built.
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+if not DEBUG:
+    # Compressed files with fingerprinted names (map.3f2a9c.css), so browsers can cache them for a year
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    }
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# Sun Trap doesn't send any email. On a laptop, anything that tried to would just be
+# printed to the console. In production Django's default (SMTP) is left in place; it's
+# never used, so no mail server is needed. (`check --deploy` rejects the console backend.)
+if DEBUG:
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        },
+    }
 
 # --- Django REST Framework ---
 REST_FRAMEWORK = {
@@ -149,3 +179,37 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Find sunny spots in Dublin city centre. Shadows are calculated from OpenStreetMap building footprints and the sun's position.",
     "VERSION": "1.0.0",
 }
+
+# --- Logging ---
+# Everything goes to the console, so `docker compose logs web` shows it. That includes the
+# full traceback of any unexpected API error (logged by shade/errors.py).
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        "django": {"handlers": ["console"], "level": "INFO", "propagate": False},
+        "shade": {"handlers": ["console"], "level": "INFO", "propagate": False},
+    },
+}
+
+# --- Security when running for real (DEBUG off) ---
+# Caddy sits in front of Django, handles HTTPS and passes requests on over plain HTTP
+# inside the Docker network. It tells Django the original request was HTTPS with the
+# X-Forwarded-Proto header; trusting that header is safe only because Django is never
+# reachable directly from the internet in the production setup.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True             # http:// requests are sent to https://
+    SESSION_COOKIE_SECURE = True           # login cookie only travels over HTTPS
+    CSRF_COOKIE_SECURE = True
+    # HSTS: browsers remember to only use HTTPS for this site. Starts at one hour so a
+    # mistake can't lock anyone out for long; raise DJANGO_HSTS_SECONDS once it all works.
+    SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "3600"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+
+# HSTS "preload" asks browsers to hard-code HTTPS for the whole domain. That's for domains
+# you own; the Azure address is a subdomain of Microsoft's, so it's deliberately left off.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
