@@ -365,9 +365,9 @@ class StrollSunshineTests(TestCase):
         self.assertEqual(response.json()["shaded_m"], services.stroll_sunshine(walk, MIDSUMMER_NOON)["shaded_m"])
 
 
-class WalkingRouteTests(TestCase):
+class StreetNetworkTestCase(TestCase):
     """
-    services.walking_route on a tiny street network around the test building:
+    Shared set-up (no tests of its own): a tiny street network around the test building:
 
         NW ---------------- NE      north street: 110m in total, passes through the shadow
         |       [bldg]       |
@@ -389,6 +389,10 @@ class WalkingRouteTests(TestCase):
                                    length_m=services.metric_length(line))
         self.start = itm_point(CX - 40, CY).coords
         self.end = itm_point(CX + 40, CY).coords
+
+
+class WalkingRouteTests(StreetNetworkTestCase):
+    """services.walking_route: quickest vs sunniest on the little network."""
 
     def test_quickest_takes_the_shorter_shaded_street(self):
         route = services.walking_route([self.start, self.end], "quickest", MIDSUMMER_NOON)
@@ -413,3 +417,29 @@ class WalkingRouteTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["mode"], "sunniest")
         self.assertEqual(response.json()["route"]["type"], "LineString")
+
+
+class UnconnectedCorridorTests(StreetNetworkTestCase):
+    """
+    The corridor bug: a click next to a path that doesn't join any street (like a
+    corridor mapped inside a building) snapped to it, and no route could be found.
+    Uses the same little street network, plus a corridor.
+    """
+
+    def setUp(self):
+        super().setUp()
+        corridor = LineString(itm_point(CX + 44, CY + 4).coords, itm_point(CX + 46, CY + 6).coords, srid=4326)
+        self.corridor = Walkway.objects.create(osm_id=99, highway="corridor", geom=corridor, source=100, target=101,
+                                               length_m=services.metric_length(corridor))
+        self.click = itm_point(CX + 45, CY + 5).coords   # right on the corridor, 5m from the nearest street
+
+    def test_corridor_is_left_out_of_the_main_network(self):
+        kept, left_out = services.mark_main_network()
+        self.assertEqual((kept, left_out), (6, 1))
+        self.corridor.refresh_from_db()
+        self.assertFalse(self.corridor.in_main_network)
+
+    def test_click_next_to_a_corridor_snaps_to_the_street(self):
+        services.mark_main_network()
+        route = services.walking_route([self.start, self.click], "quickest", MIDSUMMER_NOON)
+        self.assertGreater(route["length_m"], 80)
