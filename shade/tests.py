@@ -1,8 +1,9 @@
+import json
 from datetime import datetime
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.contrib.gis.geos import Point, Polygon
+from django.contrib.gis.geos import GEOSGeometry, Point, Polygon
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -296,3 +297,27 @@ class SunnySpotsEndpointTests(TestCase):
         listed = client.get("/api/spots/").json()["features"][0]["properties"]
         sunny = client.get("/api/spots/sunny/", {"at": "2027-06-21T13:30"}).json()["features"][0]["properties"]
         self.assertEqual(set(sunny), set(listed) | {"in_sun"})
+
+
+class ShadowFeaturesTests(TestCase):
+    """services.shadow_features: the shadows drawn on the map."""
+
+    def setUp(self):
+        Building.objects.create(
+            footprint=itm_polygon([(CX - 10, CY - 10), (CX + 10, CY - 10), (CX + 10, CY + 10), (CX - 10, CY + 10)]),
+            height_m=20,
+        )
+
+    def shadow_polygon(self, when):
+        features = services.shadow_features(services.sun_position(when))["features"]
+        self.assertEqual(len(features), 1)
+        return GEOSGeometry(json.dumps(features[0]["geometry"]), srid=4326)
+
+    def test_midday_shadow_points_north(self):
+        shadow = self.shadow_polygon(MIDSUMMER_NOON)
+        self.assertTrue(shadow.contains(itm_point(CX, CY + 15)))       # 5m north of the building: in shadow
+        self.assertFalse(shadow.contains(itm_point(CX, CY + 50)))      # 40m north: beyond the ~12m shadow
+        self.assertFalse(shadow.contains(itm_point(CX, CY - 15)))      # south, the sun side: no shadow
+
+    def test_no_shadows_at_night(self):
+        self.assertEqual(services.shadow_features(services.sun_position(NIGHT))["features"], [])

@@ -24,11 +24,12 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 | Linking them | `shade/views.py`, `shade/auth_views.py` | `@extend_schema(parameters=..., request=..., responses=...)` | Tells drf-spectacular which shape each endpoint takes and returns. |
 | Keeping docs honest | `shade/tests.py` | `ResponseShapeTests` | Real responses must have exactly the documented fields, and the schema must build. |
 
-## Sunny spots and nearest sunshine (GeoDjango ORM)
+## Shadows, sunny spots and nearest sunshine (GeoDjango ORM)
 
 | Step | File | Function | What it does |
 |---|---|---|---|
 | Shadows as a QuerySet | `shade/services.py` | `building_shadows` | Annotates every building with `shadow` = `ConvexHull(CollectPair(footprint, Translate(footprint, dx, dy)))` in EPSG:2157. Shift = height / tan(elevation), max 400 m, away from the sun. |
+| Shadows on the map | `shade/services.py` | `shadow_features` | `building_shadows(sun)` near the map area (`footprint__bboverlaps`, the `&&` index operator), turned into GeoJSON by PostGIS (`AsGeoJSON`). Same QuerySet as the sun check, so drawn shadows and shaded spots always agree. Endpoint: `ShadowsView.get`. |
 | Sun ray | `shade/services.py` | `sun_ray_offset` | A line from each spot towards the sun, as long as the longest possible shadow. Only buildings crossing it can shade the spot. |
 | In sun or shade? | `shade/services.py` | `spots_in_sun` | `in_sun = ~Exists(buildings that cross the sun ray AND whose shadow covers the spot AND that aren't the spot's own building)`. The sun-ray test uses the GiST index on footprints. |
 | Nearest sunny | `shade/services.py` | `nearest_sunny_spots` | `spots_in_sun(...).filter(in_sun=True, location_itm__dwithin=(here, D(m=radius)))`, `.annotate(distance=Distance(...))`, ordered by distance: ST_DWithin + ST_Distance. |
@@ -38,7 +39,7 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 
 Speed on the real data (406 spots): `spots/sunny/` went from about 1.1 s to about 0.18 s, because each spot only
 checks buildings between it and the sun instead of every shadow on the map.
-Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests` in `shade/tests.py`.
+Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFeaturesTests` in `shade/tests.py`.
 
 ## Walking routes (quickest vs sunniest)
 
