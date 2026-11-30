@@ -33,15 +33,15 @@ from zoneinfo import ZoneInfo
 
 from astral import Observer
 from astral.sun import azimuth, elevation, sun as sun_events
-from django.contrib.gis.db.models import GeometryField
-from django.contrib.gis.db.models.functions import AsGeoJSON, Distance, Transform, Translate
+from django.contrib.gis.db.models import GeometryField, Union
+from django.contrib.gis.db.models.functions import AsGeoJSON, Distance, Intersection, Transform, Translate
 from django.contrib.gis.geos import LineString, Point, Polygon
 from django.contrib.gis.measure import D
 from django.db import connection, transaction
 from django.db.models import Exists, F, Max, OuterRef, Value
 from django.db.models.functions import Least
 
-from .geofuncs import CollectPair, ConvexHull, MakeLine
+from .geofuncs import CollectionExtract, CollectPair, ConvexHull, MakeLine
 from .models import Building, Spot
 
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")
@@ -324,8 +324,10 @@ def stroll_sunshine(path, when=None):
     """
     How much of a walking route is in the sun.
 
-    Merges the shadows that touch the route (ST_Union), then measures the part
-    of the route inside them (ST_Intersection). Returns the numbers plus the
+    One ORM query on building_shadows(): keep the shadows that touch the walk
+    (shadow__intersects), merge them (Union), cut out the part of the walk inside
+    them (Intersection) and keep only its line pieces (CollectionExtract). Python
+    then reads that line's length, already in metres. Returns the numbers plus the
     shaded sections as GeoJSON so the map can colour them.
     """
     if path.srid is None:
@@ -336,24 +338,24 @@ def stroll_sunshine(path, when=None):
     if not sun.is_up:
         shaded_m, shaded_geometry = length_m, json.loads(path.geojson)
     else:
-        params = {**_query_params(sun, path.extent), "route": path.ewkt}
-        sql = f"""
-            WITH {SHADOWS_CTE},
-            route AS (
-                SELECT ST_Transform(ST_GeomFromEWKT(%(route)s), {IRISH_GRID_SRID}) AS g
-            ),
-            shade AS (
-                SELECT ST_Union(sh.geom) AS g
-                FROM shadows sh, route r
-                WHERE ST_Intersects(sh.geom, r.g)
-            )
-            SELECT COALESCE(ST_Length(ST_Intersection(r.g, shade.g)), 0),
-                   -- keep only the line parts (a route that just touches a shadow gives a point)
-                   ST_AsGeoJSON(ST_Transform(ST_CollectionExtract(ST_Intersection(r.g, shade.g), 2), 4326), 6)
-            FROM route r, shade
-        """
-        shaded_m, geometry = _fetch(sql, params)[0]
-        shaded_geometry = json.loads(geometry) if geometry else None
+        route = path.transform(IRISH_GRID_SRID, clone=True)
+        west, south, east, north = path.extent
+        margin = SHADOW_SEARCH_MARGIN_DEG
+        shaded = (
+            building_shadows(sun)
+            .filter(footprint__bboverlaps=_envelope((west - margin, south - margin, east + margin, north + margin)))
+            .filter(shadow__intersects=route)
+            .aggregate(shaded=CollectionExtract(
+                Intersection(Value(route, output_field=GeometryField(srid=IRISH_GRID_SRID)), Union("shadow")),
+                Value(2),   # 2 = lines
+                output_field=GeometryField(srid=IRISH_GRID_SRID),
+            ))["shaded"]
+        )
+        if shaded and not shaded.empty:
+            shaded_m = shaded.length   # already in metres (EPSG:2157)
+            shaded_geometry = json.loads(shaded.transform(4326, clone=True).geojson)
+        else:
+            shaded_m, shaded_geometry = 0, None   # no shadow touches the walk
 
     shaded_m = min(shaded_m, length_m)
     return {
