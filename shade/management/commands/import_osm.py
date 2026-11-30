@@ -20,6 +20,7 @@ from django.contrib.gis.geos import GEOSException, LineString, Point, Polygon
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
+from shade import services
 from shade.models import Building, Spot, Walkway
 
 # The main Overpass server is often busy, so fall back to public mirrors
@@ -309,3 +310,7 @@ class Command(BaseCommand):
 
         junctions = len({e.source for e in edges} | {e.target for e in edges})
         self.stdout.write(f"Walking network: {len(edges)} street sections between {junctions} junctions.")
+
+        # Leave out small pieces that don't join any street (e.g. corridors inside buildings)
+        kept, left_out = services.mark_main_network()
+        self.stdout.write(f"  {kept} sections in the main network, {left_out} in small unconnected pieces (not used).")

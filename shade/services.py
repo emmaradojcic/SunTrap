@@ -29,6 +29,7 @@ pgRouting only accepts the street network as an SQL text query.
 """
 import json
 import math
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -351,16 +352,42 @@ class RoutingError(Exception):
     """A routing problem we can explain to the user (shown as a 400 error)."""
 
 
+def mark_main_network():
+    """
+    Mark which walkways belong to the main walking network (in_main_network).
+
+    OpenStreetMap has small pieces of path that don't join any street, such as
+    corridors mapped inside buildings. A click that snapped to one of those could
+    never be routed. pgRouting's pgr_connectedComponents labels every junction
+    with the piece of network it belongs to; the biggest piece is the main network.
+    Called by import_osm after each import. Returns (walkways kept, walkways left out).
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT node, component FROM pgr_connectedComponents("
+            "'SELECT id, source, target, length_m AS cost FROM shade_walkway')"
+        )
+        rows = cursor.fetchall()
+    if not rows:
+        return 0, 0
+    main = Counter(component for _, component in rows).most_common(1)[0][0]
+    main_nodes = [node for node, component in rows if component == main]
+    Walkway.objects.update(in_main_network=False)
+    kept = Walkway.objects.filter(source__in=main_nodes).update(in_main_network=True)
+    return kept, Walkway.objects.count() - kept
+
+
 def _nearest_junction(lon, lat):
     """
-    Snap a clicked point to the network: find the nearest walkway and take
-    whichever of its two ends is closer. GeometryDistance is PostGIS's <->
-    operator, which uses the spatial index to find the nearest one fast, and
-    Distance measures how far away it is in metres.
+    Snap a clicked point to the network: find the nearest walkway in the main
+    network and take whichever of its two ends is closer. GeometryDistance is
+    PostGIS's <-> operator, which uses the spatial index to find the nearest one
+    fast, and Distance measures how far away it is in metres.
     """
     here = Point(lon, lat, srid=4326)
     walkway = (
-        Walkway.objects.annotate(distance=Distance("geom", here))
+        Walkway.objects.filter(in_main_network=True)
+        .annotate(distance=Distance("geom", here))
         .order_by(GeometryDistance("geom", here))
         .first()
     )

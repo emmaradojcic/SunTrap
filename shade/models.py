@@ -80,6 +80,12 @@ class Walkway(models.Model):
     source = models.BigIntegerField(db_index=True)
     target = models.BigIntegerField(db_index=True)
     length_m = models.FloatField(default=0)
+    in_main_network = models.BooleanField(
+        default=True,
+        help_text="False for small pieces that don't connect to the street network, e.g. corridors "
+                  "inside buildings. Clicks only snap to walkways in the main network. "
+                  "Set by services.mark_main_network().",
+    )
 
     def __str__(self):
         return self.name or f"{self.highway} {self.osm_id}"
