@@ -39,7 +39,7 @@
     lastSpots: null,
     markers: new Map(),
     pin: null,
-    playTimer: null,
+    playing: false,
     user: { authenticated: false, username: null, is_staff: false },
     placing: null,       // function to call with the clicked location while placing a spot
     draft: null,         // the spot being added or edited: { id, latlng }
@@ -310,24 +310,32 @@
     loadDay().then(refresh);
   }
 
-  function togglePlay() {
-    if (state.playTimer) return stopPlaying();
+  // Each step waits until the map has finished redrawing before moving on.
+  // On a slower machine the day plays a little slower, but every step is shown,
+  // instead of each request being cancelled by the next one before it arrives.
+  async function togglePlay() {
+    if (state.playing) return stopPlaying();
     const slider = $("time");
     if (state.minutes >= +slider.max) state.minutes = +slider.min;   // replay from dawn
+    state.playing = true;
     $("play").setAttribute("aria-pressed", "true");
     $("play").textContent = "Pause";
-    state.playTimer = setInterval(() => {
+
+    while (state.playing) {
+      const started = performance.now();
       state.minutes = Math.min(state.minutes + PLAY_STEP_MIN, +slider.max);
       slider.value = state.minutes;
       showClock();
-      refresh();
-      if (state.minutes >= +slider.max) stopPlaying();
-    }, PLAY_TICK_MS);
+      await refresh();
+      if (!state.playing) break;
+      if (state.minutes >= +slider.max) { stopPlaying(); break; }
+      const wait = PLAY_TICK_MS - (performance.now() - started);
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   function stopPlaying() {
-    clearInterval(state.playTimer);
-    state.playTimer = null;
+    state.playing = false;
     $("play").setAttribute("aria-pressed", "false");
     $("play").textContent = "Play the day";
   }
