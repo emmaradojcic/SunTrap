@@ -1,0 +1,74 @@
+# Production: the same app, set up to face the internet.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Differences from docker-compose.yml (development):
+#   - Caddy is the only thing reachable from outside (ports 80 and 443). It gets a free
+#     HTTPS certificate from Let's Encrypt by itself and passes requests on to Django.
+#   - Django runs under Gunicorn with DEBUG off; the database port and pgAdmin aren't exposed.
+#   - The code is baked into the image (no folder mounted in), and settings come from .env.prod.
+#   - Every service restarts by itself after a crash or a reboot.
+name: suntrap-prod
+
+services:
+  db:
+    # PostgreSQL 16 + PostGIS 3.5 + pgRouting 3.8
+    image: pgrouting/pgrouting:16-3.5-3.8
+    env_file: .env.prod
+    volumes:
+      - pgdata:/var/lib/postgresql/data      # keeps the data across restarts and updates
+    healthcheck:
+      # $$ means "use the variable from inside the container"
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - suntrap_prod_net
+    # No "ports:", so the database can't be reached from the internet, only by web.
+
+  web:
+    build: .
+    env_file: .env.prod
+    # Apply any new migrations, then start Gunicorn (exec makes it the main process,
+    # so it receives Docker's stop signal and shuts down cleanly).
+    command: sh -c "python manage.py migrate --noinput && exec gunicorn suntrap.wsgi:application --config gunicorn.conf.py"
+    volumes:
+      - ./data:/app/data                     # import_osm's download cache survives rebuilds
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - suntrap_prod_net
+    # No "ports:" either: only Caddy talks to Gunicorn.
+
+  caddy:
+    image: caddy:2-alpine
+    env_file: .env.prod                      # SITE_ADDRESS, used in the Caddyfile
+    ports:
+      - "80:80"                              # HTTP: Let's Encrypt checks, then redirect to HTTPS
+      - "443:443"                            # HTTPS
+      - "443:443/udp"                        # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data                     # the certificates, so they aren't requested again on restart
+      - caddy_config:/config
+    depends_on:
+      - web
+    restart: unless-stopped
+    networks:
+      - suntrap_prod_net
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  suntrap_prod_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16              # its own range, so it can run next to the development network (172.28)

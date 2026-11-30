@@ -1,0 +1,14 @@
+# Caddy: the HTTPS front door in production (see docker-compose.prod.yml).
+#
+# SITE_ADDRESS comes from .env.prod. With a real domain name, Caddy gets and renews a
+# free Let's Encrypt certificate by itself. With "localhost" it uses its own local
+# certificate instead (your browser will warn about it; that's expected).
+
+{$SITE_ADDRESS} {
+	# Compress responses (GeoJSON shrinks a lot)
+	encode zstd gzip
+
+	# Pass everything on to Gunicorn. Caddy adds the X-Forwarded-Proto header that
+	# tells Django the visitor used HTTPS (SECURE_PROXY_SSL_HEADER in settings.py).
+	reverse_proxy web:8000
+}
