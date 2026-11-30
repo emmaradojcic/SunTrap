@@ -15,6 +15,7 @@ from .schema import (
     SunDaySerializer,
     SunnySpotCollectionSerializer,
     UserInfoSerializer,
+    WalkAreaCollectionSerializer,
 )
 
 
@@ -443,3 +444,49 @@ class UnconnectedCorridorTests(StreetNetworkTestCase):
         services.mark_main_network()
         route = services.walking_route([self.start, self.click], "quickest", MIDSUMMER_NOON)
         self.assertGreater(route["length_m"], 80)
+
+
+class WalkAreaTests(StreetNetworkTestCase):
+    """
+    services.walk_area (pgr_drivingDistance + ST_Buffer) and spots/within-walk/,
+    starting from S on the little network. At 80m a minute, 1 minute reaches only
+    the two short streets up and down from S (15m and 16m); 2 minutes reach everything.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.near = Spot.objects.create(name="Bench 10m from the start", category="bench",
+                                        location=itm_point(CX - 30, CY))
+        self.far = Spot.objects.create(name="Bench at the far end", category="bench",
+                                       location=itm_point(CX + 40, CY))
+
+    def test_one_minute_reaches_only_the_nearby_streets(self):
+        area = services.walk_area(*self.start, minutes=1)
+        self.assertTrue(area.contains(self.near.location))      # 10m from a reached street: inside the 30m buffer
+        self.assertFalse(area.contains(self.far.location))
+
+    def test_two_minutes_reach_the_far_end(self):
+        area = services.walk_area(*self.start, minutes=2)
+        self.assertTrue(area.contains(self.far.location))
+
+    def test_spots_in_the_area_are_marked_sunny_or_not(self):
+        sun = services.sun_position(MIDSUMMER_NOON)
+        spots = services.spots_in_walk_area(sun, services.walk_area(*self.start, minutes=1))
+        self.assertEqual([s.name for s in spots], [self.near.name])
+        self.assertTrue(spots[0].in_sun)
+
+    def test_within_walk_endpoint(self):
+        lon, lat = self.start
+        response = APIClient().get("/api/spots/within-walk/",
+                                   {"lat": lat, "lon": lon, "minutes": 1, "at": "2027-06-21T13:30"})
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(set(data), set(WalkAreaCollectionSerializer().fields))   # matches the Swagger docs
+        self.assertEqual(data["summary"], {"total": 1, "in_sun": 1})
+        self.assertIn(data["area"]["type"], ("Polygon", "MultiPolygon"))
+
+    def test_too_many_minutes_is_a_400(self):
+        lon, lat = self.start
+        response = APIClient().get("/api/spots/within-walk/", {"lat": lat, "lon": lon, "minutes": 60})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("minutes", response.json())
