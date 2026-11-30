@@ -7,6 +7,7 @@ Endpoints (all under /api/):
     spots/                    spots: list, create, read, update, delete
     spots/sunny/              every spot flagged in sun or in shade
     spots/nearest-sunny/      closest sunny spots to a point
+    spots/within-walk/        the area you can walk to in a few minutes, and the spots in it
     strolls/                  your saved strolls: list, create, read, update, delete
     strolls/{id}/sunshine/    how much of a saved stroll is sunny
     strolls/check/            how much of a route is sunny, without saving it (POST)
@@ -21,6 +22,8 @@ Design rules, so every endpoint works the same way:
     - Every input, body or query parameters, is checked by a serializer (see serializers.py),
       so bad input always gets a 400 with a message for the field that's wrong.
 """
+import json
+
 from django.contrib.gis.geos import Polygon
 from drf_spectacular.utils import extend_schema
 from rest_framework import permissions, viewsets
@@ -40,6 +43,7 @@ from .schema import (
     SunDaySerializer,
     SunnySpotCollectionSerializer,
     SunshineSerializer,
+    WalkAreaCollectionSerializer,
 )
 from .serializers import (
     AreaQuerySerializer,
@@ -52,7 +56,19 @@ from .serializers import (
     StrollCheckSerializer,
     StrollSerializer,
     SunnySpotSerializer,
+    WalkAreaQuerySerializer,
 )
+
+
+def sunny_collection(spots, sun):
+    """Spots annotated with in_sun as GeoJSON (same as /api/spots/ plus in_sun), with the sun and a summary."""
+    collection = SunnySpotSerializer(spots, many=True).data
+    features = collection["features"]
+    return {
+        **collection,
+        "sun": sun.as_dict(),
+        "summary": {"total": len(features), "in_sun": sum(f["properties"]["in_sun"] for f in features)},
+    }
 
 
 def validated_query(request, serializer_class):
@@ -161,13 +177,7 @@ class SpotViewSet(viewsets.ModelViewSet):
         query = validated_query(request, AreaQuerySerializer)
         sun = services.sun_position(query.get("at"))
         spots = services.spots_in_sun(sun, query["bbox"]).order_by("name")
-        collection = SunnySpotSerializer(spots, many=True).data   # same GeoJSON as /api/spots/, plus in_sun
-        features = collection["features"]
-        return Response({
-            **collection,
-            "sun": sun.as_dict(),
-            "summary": {"total": len(features), "in_sun": sum(f["properties"]["in_sun"] for f in features)},
-        })
+        return Response(sunny_collection(spots, sun))
 
     @extend_schema(parameters=[NearestSunnyQuerySerializer],
                    responses={200: NearestSpotCollectionSerializer, 400: BAD_INPUT},
@@ -178,6 +188,25 @@ class SpotViewSet(viewsets.ModelViewSet):
         sun = services.sun_position(q.get("at"))
         spots = services.nearest_sunny_spots(sun, q["lon"], q["lat"], q["radius"], q["limit"])
         return Response({**NearestSpotSerializer(spots, many=True).data, "sun": sun.as_dict()})
+
+    @extend_schema(parameters=[WalkAreaQuerySerializer],
+                   responses={200: WalkAreaCollectionSerializer, 400: BAD_INPUT},
+                   summary="The area you can walk to in a few minutes, and the spots in it")
+    @action(detail=False, methods=["get"], url_path="within-walk")
+    def within_walk(self, request):
+        q = validated_query(request, WalkAreaQuerySerializer)
+        sun = services.sun_position(q.get("at"))
+        try:
+            area = services.walk_area(q["lon"], q["lat"], q["minutes"])
+        except services.RoutingError as exc:
+            raise ValidationError({"detail": str(exc)})
+        spots = services.spots_in_walk_area(sun, area).order_by("name")
+        return Response({
+            **sunny_collection(spots, sun),
+            "area": json.loads(area.geojson),
+            "minutes": q["minutes"],
+            "walk_m": q["minutes"] * services.WALKING_SPEED_M_PER_MIN,
+        })
 
 
 # ---------------------------------------------------------------------------

@@ -23,6 +23,16 @@ class CollectPair(GeoFunc):
     arity = 2
 
 
+class Buffer(GeoFunc):
+    """
+    ST_Buffer(geom, distance, 'quad_segs=2'): the area within `distance` of a geometry,
+    in the geometry's units (metres in EPSG:2157). quad_segs=2 draws rounded corners
+    with fewer points, which is much faster and looks the same on the map.
+    """
+
+    function = "ST_Buffer"
+
+
 class CollectionExtract(GeoFunc):
     """
     ST_CollectionExtract(geom, 2): keep only the line parts of a geometry. A walk that

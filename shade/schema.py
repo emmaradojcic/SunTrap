@@ -107,6 +107,14 @@ class SunnySpotCollectionSerializer(serializers.Serializer):
     features = SunnySpotFeatureSerializer(many=True)
 
 
+class WalkAreaCollectionSerializer(SunnySpotCollectionSerializer):
+    """The spots inside a walking area, plus the area itself."""
+
+    area = GeoJSONGeometryField(help_text="Everywhere you can reach on foot: a Polygon or MultiPolygon.")
+    minutes = serializers.IntegerField()
+    walk_m = serializers.IntegerField(help_text="The walking distance used, in metres.")
+
+
 class NearestSpotPropertiesSerializer(SunnySpotPropertiesSerializer):
     distance_m = serializers.IntegerField(help_text="Straight-line distance in metres.")
 

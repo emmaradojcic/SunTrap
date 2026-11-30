@@ -267,6 +267,15 @@ class NearestSunnyQuerySerializer(AtQuerySerializer):
     limit = serializers.IntegerField(min_value=1, max_value=20, default=5, help_text="Maximum results.")
 
 
+class WalkAreaQuerySerializer(AtQuerySerializer):
+    """Where you are, and how many minutes you'd walk."""
+
+    lat = serializers.FloatField(min_value=53.20, max_value=53.65, help_text="Your latitude (County Dublin).")
+    lon = serializers.FloatField(min_value=-6.55, max_value=-6.00, help_text="Your longitude (County Dublin).")
+    minutes = serializers.IntegerField(min_value=1, max_value=15, default=5,
+                                       help_text="Walking time in minutes, at about 4.8 km/h.")
+
+
 class SpotListQuerySerializer(serializers.Serializer):
     """Filters for the spot list. Both are optional."""
 
