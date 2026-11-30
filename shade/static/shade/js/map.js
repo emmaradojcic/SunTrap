@@ -6,6 +6,7 @@
  *   /api/shadows/              building shadows for the current view and time
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
+ *   /api/spots/within-walk/    the area you can walk to in a few minutes, and its spots
  *   /api/spots/                add, edit and delete your own spots
  *   /api/routes/               walking directions along real streets, quickest or sunniest (POST)
  *   /api/strolls/check/        how much of a saved route is in the sun
@@ -44,6 +45,7 @@
     draft: null,         // the spot being added or edited: { id, latlng }
     drawing: null,       // points clicked so far while drawing a stroll, or null
     stroll: null,        // the current route, planned or saved (see Sunny Stroll below)
+    walkMinutes: 0,      // walking area around the pin: 0 (off), 5, 10 or 15 minutes
   };
 
   const $ = (id) => document.getElementById(id);
@@ -82,6 +84,7 @@
     style: { stroke: false, fillColor: "#2e3a66", fillOpacity: 1 },
   }).addTo(map);
 
+  const walkLayer = L.layerGroup().addTo(map);     // under the spots
   const spotLayer = L.layerGroup().addTo(map);
   const pinLayer = L.layerGroup().addTo(map);
   const draftLayer = L.layerGroup().addTo(map);
@@ -342,6 +345,45 @@
     } catch (err) {
       showError(err.message);
     }
+    if (state.walkMinutes) findWalkArea();
+  }
+
+  // ---------- Walking area: everywhere you can reach in a few minutes ----------
+
+  let walkRequest = 0;
+
+  async function findWalkArea() {
+    if (!state.pin || !state.walkMinutes) return;
+    const request = ++walkRequest;
+    const { lat, lng } = state.pin;
+    const url =
+      `/api/spots/within-walk/?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}` +
+      `&minutes=${state.walkMinutes}&at=${encodeURIComponent(atParam())}`;
+    $("walk-summary").hidden = false;
+    $("walk-summary").textContent = "Working out where you can walk…";
+    try {
+      const result = await getJSON(url);
+      if (request !== walkRequest) return;   // the pin or the time changed while we waited
+      walkLayer.clearLayers();
+      L.geoJSON(result.area, {
+        interactive: false,
+        style: { color: "#8a6200", weight: 2, dashArray: "6 4", fillColor: "#f2b705", fillOpacity: 0.12 },
+      }).addTo(walkLayer);
+      const { total, in_sun } = result.summary;
+      $("walk-summary").textContent = total
+        ? `${in_sun} of ${total} spots within a ${result.minutes}-minute walk are in the sun.`
+        : `No spots within a ${result.minutes}-minute walk.`;
+    } catch (err) {
+      if (request !== walkRequest) return;
+      clearWalkArea();
+      showError(err.message);
+    }
+  }
+
+  function clearWalkArea() {
+    walkRequest++;
+    walkLayer.clearLayers();
+    $("walk-summary").hidden = true;
   }
 
   function showNearby(features) {
@@ -353,6 +395,7 @@
     const list = $("nearby-list");
     list.replaceChildren();
     $("clear-pin").hidden = false;
+    $("walk-row").hidden = false;
 
     if (!features.length) {
       $("nearby-hint").textContent = `No sunny spots within ${NEARBY_RADIUS_M}m at ${hhmm(state.minutes)}.`;
@@ -388,6 +431,8 @@
     $("nearby-list").replaceChildren();
     $("nearby-hint").textContent = "Tap the map to find the nearest sunshine.";
     $("clear-pin").hidden = true;
+    $("walk-row").hidden = true;
+    clearWalkArea();
   }
 
   // ---------- Events ----------
@@ -409,6 +454,11 @@
   });
   $("play").addEventListener("click", togglePlay);
   $("clear-pin").addEventListener("click", clearPin);
+  $("walk-minutes").addEventListener("change", (e) => {
+    state.walkMinutes = +e.target.value;
+    if (state.walkMinutes) findWalkArea();
+    else clearWalkArea();
+  });
 
   // Phones: hide the panel to see the whole map, then bring it back.
   // The buttons only appear on small screens (see the media queries at the end of map.css).

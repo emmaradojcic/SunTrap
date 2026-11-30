@@ -102,6 +102,16 @@
     <section class="nearby" aria-label="Sunshine near your pin">
       <p class="hint" id="nearby-hint">Tap the map to find the nearest sunshine.</p>
       <ol class="nearby-list" id="nearby-list"></ol>
+      <div class="walk-row" id="walk-row" hidden>
+        <label for="walk-minutes">Walking area</label>
+        <select id="walk-minutes" class="form-select form-select-sm">
+          <option value="0">Off</option>
+          <option value="5">5 minutes</option>
+          <option value="10">10 minutes</option>
+          <option value="15">15 minutes</option>
+        </select>
+      </div>
+      <p class="hint walk-summary" id="walk-summary" aria-live="polite" hidden></p>
       <button id="clear-pin" class="btn btn-sm btn-quiet" type="button" hidden>Clear pin</button>
     </section>
 
