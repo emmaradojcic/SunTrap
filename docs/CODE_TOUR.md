@@ -33,13 +33,14 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 | Sun ray | `shade/services.py` | `sun_ray_offset` | A line from each spot towards the sun, as long as the longest possible shadow. Only buildings crossing it can shade the spot. |
 | In sun or shade? | `shade/services.py` | `spots_in_sun` | `in_sun = ~Exists(buildings that cross the sun ray AND whose shadow covers the spot AND that aren't the spot's own building)`. The sun-ray test uses the GiST index on footprints. |
 | Nearest sunny | `shade/services.py` | `nearest_sunny_spots` | `spots_in_sun(...).filter(in_sun=True, location_itm__dwithin=(here, D(m=radius)))`, `.annotate(distance=Distance(...))`, ordered by distance: ST_DWithin + ST_Distance. |
-| Missing PostGIS functions | `shade/geofuncs.py` | `ConvexHull`, `CollectPair`, `MakeLine` | Tiny `GeoFunc` classes, so ST_ConvexHull, ST_Collect and ST_MakeLine work in QuerySets. |
+| Sunshine along a walk | `shade/services.py` | `stroll_sunshine` | One query on `building_shadows`: shadows touching the walk, merged (`Union`), intersected with the walk (`Intersection`), line parts kept (`CollectionExtract`). Its length (in metres) is the shaded part. Used by `strolls/{id}/sunshine/`, `strolls/check/` and every route. |
+| Missing PostGIS functions | `shade/geofuncs.py` | `ConvexHull`, `CollectPair`, `CollectionExtract`, `MakeLine` | Tiny `GeoFunc` classes, so ST_ConvexHull, ST_Collect, ST_CollectionExtract and ST_MakeLine work in QuerySets. |
 | Output | `shade/serializers.py` | `SunnySpotSerializer`, `NearestSpotSerializer` | Same GeoJSON as `/api/spots/` (`SpotSerializer`) plus `in_sun` / `distance_m`. |
 | Endpoints | `shade/views.py` | `SpotViewSet.sunny`, `SpotViewSet.nearest_sunny` | Check the query, get the sun, run the QuerySet, serialize, add `sun` (and `summary`). |
 
 Speed on the real data (406 spots): `spots/sunny/` went from about 1.1 s to about 0.18 s, because each spot only
 checks buildings between it and the sun instead of every shadow on the map.
-Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFeaturesTests` in `shade/tests.py`.
+Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFeaturesTests`, `StrollSunshineTests` in `shade/tests.py`.
 
 ## Walking routes (quickest vs sunniest)
 

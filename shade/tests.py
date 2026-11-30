@@ -3,7 +3,7 @@ from datetime import datetime
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.contrib.gis.geos import GEOSGeometry, Point, Polygon
+from django.contrib.gis.geos import GEOSGeometry, LineString, Point, Polygon
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -321,3 +321,45 @@ class ShadowFeaturesTests(TestCase):
 
     def test_no_shadows_at_night(self):
         self.assertEqual(services.shadow_features(services.sun_position(NIGHT))["features"], [])
+
+
+class StrollSunshineTests(TestCase):
+    """services.stroll_sunshine: how much of a walk past one 20m x 20m, 20m tall building is in the sun."""
+
+    def setUp(self):
+        Building.objects.create(
+            footprint=itm_polygon([(CX - 10, CY - 10), (CX + 10, CY - 10), (CX + 10, CY + 10), (CX - 10, CY + 10)]),
+            height_m=20,
+        )
+
+    def walk(self, y):
+        """A 60m walk from west to east, y metres north of the building's centre."""
+        start, end = itm_point(CX - 30, CY + y), itm_point(CX + 30, CY + y)
+        return LineString(start.coords, end.coords, srid=4326)
+
+    def test_walk_through_the_shadow(self):
+        result = services.stroll_sunshine(self.walk(15), MIDSUMMER_NOON)   # 5m north: crosses the shadow
+        self.assertAlmostEqual(result["length_m"], 60, delta=1)
+        self.assertAlmostEqual(result["shaded_m"], 20, delta=3)           # about the building's width
+        self.assertAlmostEqual(result["sunny_m"] + result["shaded_m"], result["length_m"], delta=1)   # rounding
+        self.assertEqual(result["shaded_geometry"]["type"], "LineString")
+
+    def test_walk_on_the_sunny_side(self):
+        result = services.stroll_sunshine(self.walk(-15), MIDSUMMER_NOON)  # south side
+        self.assertEqual(result["shaded_m"], 0)
+        self.assertEqual(result["sunny_percent"], 100)
+        self.assertIsNone(result["shaded_geometry"])
+
+    def test_walk_at_night_is_all_shade(self):
+        result = services.stroll_sunshine(self.walk(-15), NIGHT)
+        self.assertEqual(result["sunny_percent"], 0)
+
+    def test_check_endpoint_gives_the_same_answer(self):
+        walk = self.walk(15)
+        response = APIClient().post(
+            "/api/strolls/check/?at=2027-06-21T13:30",
+            {"path": {"type": "LineString", "coordinates": [list(c) for c in walk.coords]}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["shaded_m"], services.stroll_sunshine(walk, MIDSUMMER_NOON)["shaded_m"])
