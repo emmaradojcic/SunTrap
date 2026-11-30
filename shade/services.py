@@ -21,9 +21,11 @@ L-shaped or U-shaped buildings, so the shadows drawn on the map fill courtyards.
 The sun/shade check for spots avoids most of this: it only counts buildings whose
 real footprint lies between the spot and the sun (see spots_in_sun).
 
-Most queries are built with the GeoDjango ORM (QuerySets with Transform,
-Translate, Distance, dwithin, Exists). PostGIS functions Django doesn't have are
-declared in geofuncs.py.
+All the spatial queries are built with the GeoDjango ORM (QuerySets with
+Transform, Translate, Distance, dwithin, Exists, Union, Intersection). PostGIS
+functions Django doesn't have are declared in geofuncs.py. The one exception is
+pgRouting's pgr_dijkstra in walking_route: Django has no equivalent, and
+pgRouting only accepts the street network as an SQL text query.
 """
 import json
 import math
@@ -34,7 +36,14 @@ from zoneinfo import ZoneInfo
 from astral import Observer
 from astral.sun import azimuth, elevation, sun as sun_events
 from django.contrib.gis.db.models import GeometryField, Union
-from django.contrib.gis.db.models.functions import AsGeoJSON, Distance, Intersection, Transform, Translate
+from django.contrib.gis.db.models.functions import (
+    AsGeoJSON,
+    Distance,
+    GeometryDistance,
+    Intersection,
+    Transform,
+    Translate,
+)
 from django.contrib.gis.geos import LineString, Point, Polygon
 from django.contrib.gis.measure import D
 from django.db import connection, transaction
@@ -42,7 +51,7 @@ from django.db.models import Exists, F, Max, OuterRef, Value
 from django.db.models.functions import Least
 
 from .geofuncs import CollectionExtract, CollectPair, ConvexHull, MakeLine
-from .models import Building, Spot
+from .models import Building, Spot, Walkway
 
 DUBLIN_TZ = ZoneInfo("Europe/Dublin")
 
@@ -142,50 +151,6 @@ def metric_length(geom):
     if geom.srid is None:
         geom.srid = 4326
     return geom.transform(IRISH_GRID_SRID, clone=True).length
-
-
-# ---------------------------------------------------------------------------
-# SQL building blocks
-# ---------------------------------------------------------------------------
-
-# One shadow polygon per building near the bounding box. The && operator uses
-# the GiST spatial index, so buildings far away are skipped without any
-# geometry maths. MATERIALIZED makes Postgres calculate the shadows once,
-# rather than again for every spot it checks.
-SHADOWS_CTE = f"""
-shadows AS MATERIALIZED (
-    SELECT
-        b.id,
-        b.height_m,
-        ST_Transform(b.footprint, {IRISH_GRID_SRID}) AS footprint,
-        ST_ConvexHull(ST_Collect(
-            ST_Transform(b.footprint, {IRISH_GRID_SRID}),
-            ST_Translate(
-                ST_Transform(b.footprint, {IRISH_GRID_SRID}),
-                LEAST(b.height_m * %(length_per_metre)s, %(max_length)s) * %(ux)s,
-                LEAST(b.height_m * %(length_per_metre)s, %(max_length)s) * %(uy)s
-            )
-        )) AS geom
-    FROM shade_building b
-    WHERE b.footprint && ST_Expand(
-        ST_MakeEnvelope(%(west)s, %(south)s, %(east)s, %(north)s, 4326),
-        0.004  -- roughly 300-400m, so shadows cast in from just outside are included
-    )
-)
-"""
-
-def _query_params(sun, bbox):
-    west, south, east, north = bbox
-    params = {"west": west, "south": south, "east": east, "north": north}
-    if sun.is_up:
-        params.update(sun.shadow_params())
-    return params
-
-
-def _fetch(sql, params):
-    with connection.cursor() as cursor:
-        cursor.execute(sql, params)
-        return cursor.fetchall()
 
 
 # ---------------------------------------------------------------------------
@@ -386,35 +351,32 @@ class RoutingError(Exception):
     """A routing problem we can explain to the user (shown as a 400 error)."""
 
 
-def _nearest_junction(cursor, lon, lat):
+def _nearest_junction(lon, lat):
     """
-    Snap a clicked point to the network: find the nearest walkway (the <->
-    operator uses the spatial index) and take whichever of its two ends is closer.
+    Snap a clicked point to the network: find the nearest walkway and take
+    whichever of its two ends is closer. GeometryDistance is PostGIS's <->
+    operator, which uses the spatial index to find the nearest one fast, and
+    Distance measures how far away it is in metres.
     """
-    cursor.execute(
-        """
-        WITH p AS (SELECT ST_SetSRID(ST_MakePoint(%s, %s), 4326) AS g)
-        SELECT CASE WHEN ST_Distance(ST_StartPoint(w.geom), p.g) <= ST_Distance(ST_EndPoint(w.geom), p.g)
-                    THEN w.source ELSE w.target END,
-               ST_Distance(w.geom::geography, p.g::geography)
-        FROM shade_walkway w, p
-        ORDER BY w.geom <-> p.g
-        LIMIT 1
-        """,
-        [lon, lat],
+    here = Point(lon, lat, srid=4326)
+    walkway = (
+        Walkway.objects.annotate(distance=Distance("geom", here))
+        .order_by(GeometryDistance("geom", here))
+        .first()
     )
-    row = cursor.fetchone()
-    if row is None:
+    if walkway is None:
         raise RoutingError("The walking network hasn't been imported yet. Run: python manage.py import_osm")
-    if row[1] > SNAP_LIMIT_M:
+    if walkway.distance.m > SNAP_LIMIT_M:
         raise RoutingError("That point is too far from any street on the map. Routes work around the city centre.")
-    return row[0]
+    start, end = Point(walkway.geom.coords[0]), Point(walkway.geom.coords[-1])
+    return walkway.source if start.distance(here) <= end.distance(here) else walkway.target
 
 
 def _edges_sql(bbox, use_shade):
     """
-    The SQL pgRouting runs to get the network. pgRouting needs it as text, so the
-    numbers are written in directly. They are floats we calculated ourselves,
+    The SQL pgRouting runs to get the network. This part stays as SQL on purpose:
+    pgRouting is a PostgreSQL extension that Django's ORM knows nothing about, and
+    pgr_dijkstra only accepts the network as a text query. The numbers are written in directly. They are floats we calculated ourselves,
     never text typed by a user, so there is no SQL injection risk.
 
     cost is what Dijkstra minimises: plain length for the quickest route, or
@@ -465,18 +427,26 @@ def walking_route(waypoints, mode="quickest", when=None):
         if use_shade:
             # Work out this moment's shadows once, into a temporary table with its
             # own spatial index, so pgRouting can check every street against them quickly.
+            # The shadows come from the same building_shadows() QuerySet as everything
+            # else; Django turns it into SQL (sql_with_params) for CREATE TABLE ... AS.
+            margin = SHADOW_SEARCH_MARGIN_DEG
+            shadows = building_shadows(sun).filter(footprint__bboverlaps=_envelope(
+                (bbox[0] - margin, bbox[1] - margin, bbox[2] + margin, bbox[3] + margin)
+            )).values("shadow")
+            shadows_sql, params = shadows.query.sql_with_params()
             cursor.execute(
-                f"CREATE TEMP TABLE route_shadows ON COMMIT DROP AS WITH {SHADOWS_CTE} SELECT geom FROM shadows",
-                _query_params(sun, bbox),
+                f"CREATE TEMP TABLE route_shadows ON COMMIT DROP AS SELECT shadow AS geom FROM ({shadows_sql}) s",
+                params,
             )
             cursor.execute("CREATE INDEX ON route_shadows USING gist (geom); ANALYZE route_shadows;")
 
         edges_sql = _edges_sql(bbox, use_shade)
-        junctions = [_nearest_junction(cursor, lon, lat) for lon, lat in waypoints]
+        junctions = [_nearest_junction(lon, lat) for lon, lat in waypoints]
 
         for start, end in zip(junctions, junctions[1:]):
             if start == end:
                 continue
+            # pgr_dijkstra has no ORM equivalent (see _edges_sql), so this query is SQL.
             cursor.execute(
                 """
                 SELECT ST_AsGeoJSON(CASE WHEN w.source = d.node THEN w.geom ELSE ST_Reverse(w.geom) END, 7)
