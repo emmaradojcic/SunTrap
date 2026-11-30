@@ -42,7 +42,8 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 
 Speed on the real data (406 spots): `spots/sunny/` went from about 1.1 s to about 0.18 s, because each spot only
 checks buildings between it and the sun instead of every shadow on the map.
-Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFeaturesTests`, `StrollSunshineTests` in `shade/tests.py`.
+Tests: `SunPositionTests`, `SpotsInSunTests`, `NearestSunnyTests`, `CourtyardTests`, `SunnySpotsEndpointTests`,
+`ShadowFeaturesTests`, `StrollSunshineTests`, `StrollSunshineDetailTests` in `shade/tests.py`.
 
 ## Walking area ("where can I get to in 5 minutes?")
 
@@ -74,8 +75,8 @@ Tests: `WalkAreaTests` in `shade/tests.py`.
 
 **Errors:** problems we can explain (same start and end, too far, no route found) raise
 `RoutingError` in `services.py`, and `RouteView` sends it back as a 400 with a message.
-Tests: `RouteValidationTests`, `WalkingRouteTests` (a tiny street network where sunniest takes the sunny side) and
-`UnconnectedCorridorTests` (a click next to an unconnected corridor still gets a route) in `shade/tests.py`.
+Tests: `RoutingTests` (quickest goes via the shaded street, sunniest detours into the sun), `RouteValidationTests`,
+`WalkingRouteTests` (night, and the endpoint) and `UnconnectedCorridorTests` (a click next to an unconnected corridor still gets a route) in `shade/tests.py`.
 
 ## Checking incoming data (spots and strolls)
 
@@ -89,7 +90,8 @@ Tests: `RouteValidationTests`, `WalkingRouteTests` (a tiny street network where 
 | Map box | `shade/serializers.py` | `BBoxField` | Turns `west,south,east,north` into four numbers. The box must be the right way round and no bigger than 0.1°. |
 | Using them | `shade/views.py` | `validated_query` | One helper every view calls: run the serializer on `request.query_params`, 400 if anything's wrong. |
 
-Tests: `SpotInputTests` and `QueryParameterTests` in `shade/tests.py`.
+Tests: `SpotInputTests`, `QueryParameterTests`, `ValidationTests`, `SpotPermissionTests` and `SecurityTests`
+(CSRF, login rate limit, password rules) in `shade/tests.py`.
 
 ## Errors
 
