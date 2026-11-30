@@ -123,4 +123,6 @@ Tests: `ErrorResponseTests` in `shade/tests.py`.
 | Check it | command | `python manage.py check --deploy` | Django's own production checklist. |
 | What goes in the image | `.dockerignore` | | Keeps `.env` (secrets), `.git`, `data/raw`, `docs/` and other clutter out of the image. |
 | The image | `Dockerfile` | | Only the GDAL/GEOS/PROJ run-time libraries, Python packages in their own cached layer, `collectstatic` at build time, runs as user `suntrap` (not root). Gunicorn by default. 736 MB, down from 1.49 GB. |
+| Production stack | `docker-compose.prod.yml` | | `db` (no open port), `web` (Gunicorn, runs `migrate` on start), `caddy` (the only service on ports 80/443). No pgAdmin. `restart: unless-stopped`. Own network, 172.29.0.0/16. Settings from `.env.prod` (template: `.env.prod.example`). |
+| HTTPS | `Caddyfile` | | Gets and renews a free Let's Encrypt certificate for `SITE_ADDRESS`, compresses responses, passes requests to `web:8000` with `X-Forwarded-Proto`. |
 | Web server | `gunicorn.conf.py` | | 3 worker processes, 60 s timeout, workers recycled every ~1,000 requests, request log to the console. Development still uses `runserver` (`command:` in `docker-compose.yml`). |
