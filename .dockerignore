@@ -1,0 +1,22 @@
+# Files that must never be copied into the Docker image.
+
+# Secrets: the real settings come from .env at run time, never from inside the image
+.env
+.env.*
+!.env.example
+
+# Git history and editor/assistant settings
+.git
+.vscode/
+.idea/
+.claude/
+*.local.md
+
+# Not needed to run the app
+data/raw/
+docs/
+staticfiles/
+**/__pycache__/
+**/*.pyc
+venv/
+.venv/
