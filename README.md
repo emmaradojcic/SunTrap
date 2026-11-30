@@ -107,6 +107,14 @@ All configuration comes from `.env`. See [`.env.example`](.env.example). No secr
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Database connection (host is the Docker service name `db`) |
 | `PGADMIN_EMAIL`, `PGADMIN_PASSWORD` | pgAdmin login |
 
+### Running the tests
+
+```bash
+docker compose exec web python manage.py test shade
+```
+
+28 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules). Django runs them against a temporary test database, so your real data isn't affected.
+
 ## Test credentials
 
 For assessment, an ordinary (non-admin) account is set up in the demo database:
