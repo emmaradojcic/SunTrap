@@ -110,3 +110,14 @@ Tests: `ErrorResponseTests` in `shade/tests.py`.
 | Phone, portrait | `map.css` | `@media (max-width: 640px)` | Map on top, panel underneath (stacked). |
 | Phone, landscape | `map.css` | `@media (max-height: 500px) and (orientation: landscape)` | Slim, compact sidebar on the left, full height. The drawing banner centres over the map. |
 | Hide/show panel | `map.css` + `shade/static/shade/js/map.js` | `.panel-collapsed`, `setPanelOpen` | Phones only: "Hide controls" gives the map the whole screen, "Show controls" brings the panel back. `map.invalidateSize()` makes Leaflet re-measure the map. |
+
+## Production settings
+
+| What | File | Where | What it does |
+|---|---|---|---|
+| Secrets and per-machine settings | `suntrap/settings.py` | `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` | All come from environment variables (`.env`, never committed). `.env.example` lists them. |
+| Static files | `suntrap/settings.py` | `WhiteNoiseMiddleware`, `STATIC_ROOT`, `STORAGES` | With `DEBUG` off, WhiteNoise serves the CSS, JS and images, compressed and with fingerprinted names so browsers cache them. |
+| HTTPS security | `suntrap/settings.py` | the `if not DEBUG:` block at the end | HTTPS-only cookies, redirect to https://, HSTS. `SECURE_PROXY_SSL_HEADER` trusts Caddy's `X-Forwarded-Proto` header. |
+| Logs | `suntrap/settings.py` | `LOGGING` | Everything goes to the console, so `docker compose logs web` shows errors with tracebacks. |
+| Database connections | `suntrap/settings.py` | `CONN_MAX_AGE`, `CONN_HEALTH_CHECKS` | Reuses connections for 60 s instead of reconnecting on every request. |
+| Check it | command | `python manage.py check --deploy` | Django's own production checklist. |
