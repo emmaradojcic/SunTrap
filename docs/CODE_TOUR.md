@@ -111,7 +111,7 @@ Tests: `ErrorResponseTests` in `shade/tests.py`.
 | Phone, landscape | `map.css` | `@media (max-height: 500px) and (orientation: landscape)` | Slim, compact sidebar on the left, full height. The drawing banner centres over the map. |
 | Hide/show panel | `map.css` + `shade/static/shade/js/map.js` | `.panel-collapsed`, `setPanelOpen` | Phones only: "Hide controls" gives the map the whole screen, "Show controls" brings the panel back. `map.invalidateSize()` makes Leaflet re-measure the map. |
 
-## Production settings
+## Production setup
 
 | What | File | Where | What it does |
 |---|---|---|---|
@@ -121,3 +121,6 @@ Tests: `ErrorResponseTests` in `shade/tests.py`.
 | Logs | `suntrap/settings.py` | `LOGGING` | Everything goes to the console, so `docker compose logs web` shows errors with tracebacks. |
 | Database connections | `suntrap/settings.py` | `CONN_MAX_AGE`, `CONN_HEALTH_CHECKS` | Reuses connections for 60 s instead of reconnecting on every request. |
 | Check it | command | `python manage.py check --deploy` | Django's own production checklist. |
+| What goes in the image | `.dockerignore` | | Keeps `.env` (secrets), `.git`, `data/raw`, `docs/` and other clutter out of the image. |
+| The image | `Dockerfile` | | Only the GDAL/GEOS/PROJ run-time libraries, Python packages in their own cached layer, `collectstatic` at build time, runs as user `suntrap` (not root). Gunicorn by default. 736 MB, down from 1.49 GB. |
+| Web server | `gunicorn.conf.py` | | 3 worker processes, 60 s timeout, workers recycled every ~1,000 requests, request log to the console. Development still uses `runserver` (`command:` in `docker-compose.yml`). |
