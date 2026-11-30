@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 from astral import Observer
 from astral.sun import azimuth, elevation, sun as sun_events
 from django.contrib.gis.db.models import GeometryField
-from django.contrib.gis.db.models.functions import Distance, Transform, Translate
+from django.contrib.gis.db.models.functions import AsGeoJSON, Distance, Transform, Translate
 from django.contrib.gis.geos import LineString, Point, Polygon
 from django.contrib.gis.measure import D
 from django.db import connection, transaction
@@ -189,33 +189,7 @@ def _fetch(sql, params):
 
 
 # ---------------------------------------------------------------------------
-# Public functions used by the API
-# ---------------------------------------------------------------------------
-
-def shadow_features(when=None, bbox=DEFAULT_BBOX):
-    """All building shadows in the bounding box, as a GeoJSON FeatureCollection."""
-    sun = sun_position(when)
-    collection = {"type": "FeatureCollection", "sun": sun.as_dict(), "features": []}
-
-    if not sun.is_up:
-        return collection  # night: no individual shadows, the map shows night mode
-
-    sql = f"""
-        WITH {SHADOWS_CTE}
-        SELECT id, height_m, ST_AsGeoJSON(ST_Transform(geom, 4326), 6)
-        FROM shadows
-    """
-    for building_id, height_m, geometry in _fetch(sql, _query_params(sun, bbox)):
-        collection["features"].append({
-            "type": "Feature",
-            "geometry": json.loads(geometry),
-            "properties": {"building_id": building_id, "height_m": height_m},
-        })
-    return collection
-
-
-# ---------------------------------------------------------------------------
-# Sunny spots, with the GeoDjango ORM
+# Shadows and sunny spots, with the GeoDjango ORM
 # ---------------------------------------------------------------------------
 
 # How many metres one degree is at Dublin's latitude, for drawing short lines in WGS84.
@@ -248,6 +222,43 @@ def building_shadows(sun):
         footprint_itm=footprint,
         shadow=ConvexHull(CollectPair(footprint, shifted, output_field=GeometryField(srid=IRISH_GRID_SRID))),
     )
+
+
+# Shadows cast into the map area can come from buildings just outside it.
+SHADOW_SEARCH_MARGIN_DEG = 0.004   # roughly 300-400m
+
+
+def shadow_features(sun, bbox=DEFAULT_BBOX):
+    """
+    Every building shadow that can reach the bounding box, as a GeoJSON FeatureCollection.
+
+    Uses the same building_shadows() QuerySet as the sun check, so the shadows
+    drawn on the map always match which spots are marked as shaded. The &&
+    (bboverlaps) filter uses the spatial index, and PostGIS turns each shadow
+    into GeoJSON itself (AsGeoJSON), which is much faster than doing 3,000+
+    shapes in Python.
+    """
+    collection = {"type": "FeatureCollection", "sun": sun.as_dict(), "features": []}
+    if not sun.is_up:
+        return collection   # night: no individual shadows, the map shows night mode
+
+    west, south, east, north = bbox
+    margin = SHADOW_SEARCH_MARGIN_DEG
+    shadows = (
+        building_shadows(sun)
+        .filter(footprint__bboverlaps=_envelope((west - margin, south - margin, east + margin, north + margin)))
+        .annotate(geojson=AsGeoJSON(Transform("shadow", 4326), precision=6))
+        .values_list("id", "height_m", "geojson")
+    )
+    collection["features"] = [
+        {
+            "type": "Feature",
+            "geometry": json.loads(geojson),
+            "properties": {"building_id": building_id, "height_m": height_m},
+        }
+        for building_id, height_m, geojson in shadows
+    ]
+    return collection
 
 
 def sun_ray_offset(sun):

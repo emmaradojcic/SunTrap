@@ -84,7 +84,8 @@ class ShadowsView(APIView):
                    summary="Building shadows as GeoJSON")
     def get(self, request):
         query = validated_query(request, AreaQuerySerializer)
-        return Response(services.shadow_features(query.get("at"), query["bbox"]))
+        sun = services.sun_position(query.get("at"))
+        return Response(services.shadow_features(sun, query["bbox"]))
 
 
 # ---------------------------------------------------------------------------
