@@ -242,6 +242,7 @@ erDiagram
         bigint source "junction (OSM node id), indexed"
         bigint target "junction (OSM node id), indexed"
         float length_m "metres"
+        boolean in_main_network "false for unconnected bits, e.g. indoor corridors"
     }
     auth_user {
         int id PK

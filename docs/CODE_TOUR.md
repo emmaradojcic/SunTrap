@@ -52,7 +52,8 @@ Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFe
 | API endpoint | `shade/views.py` | `RouteView.post` | `POST /api/routes/?at=...` with `{"waypoints": MultiPoint, "mode": "quickest"\|"sunniest"}`. Turns a `RoutingError` into a 400. |
 | Check the input | `shade/serializers.py` | `RouteRequestSerializer` | Waypoints must be a MultiPoint of 2–10 points inside County Dublin, and mode one of the two. Otherwise a 400. |
 | Plan the route | `shade/services.py` | `walking_route` | Checks the input (2–10 points, not all the same place, under ~6 km), snaps points to streets, runs `pgr_dijkstra` for each leg, joins the legs into one line. |
-| Snap to the street | `shade/services.py` | `_nearest_junction` | ORM: nearest walkway first with `GeometryDistance` (the `<->` index operator), `Distance` checks it's within 250 m, then the closer end is used. |
+| Main network only | `shade/services.py` | `mark_main_network` | `pgr_connectedComponents` finds which junctions are joined up. Walkways in the biggest piece get `in_main_network=True`, and small unconnected bits (e.g. corridors inside buildings) get `False`. Run by `import_osm` and by migration `0003`. |
+| Snap to the street | `shade/services.py` | `_nearest_junction` | ORM: the nearest walkway **in the main network** comes first with `GeometryDistance` (the `<->` index operator), `Distance` checks it's within 250 m, then the closer end is used. |
 | Shadows for routing | `shade/services.py` | `walking_route` | Sunniest mode: the `building_shadows()` QuerySet is turned into SQL (`.query.sql_with_params()`) and saved to an indexed temporary table, `route_shadows`, once per request. |
 | Street costs | `shade/services.py` | `_edges_sql` | Edge list for pgRouting. Sunniest mode: cost = length + 2 × metres in shadow. |
 | Shortest path | `shade/services.py` | `walking_route` | `pgr_dijkstra` for each leg. **The only raw SQL left**: pgRouting isn't part of Django and only takes the network as an SQL text query. |
@@ -60,7 +61,8 @@ Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFe
 
 **Errors:** problems we can explain (same start and end, too far, no route found) raise
 `RoutingError` in `services.py`, and `RouteView` sends it back as a 400 with a message.
-Tests: `RouteValidationTests` and `WalkingRouteTests` (a tiny street network where sunniest takes the sunny side) in `shade/tests.py`.
+Tests: `RouteValidationTests`, `WalkingRouteTests` (a tiny street network where sunniest takes the sunny side) and
+`UnconnectedCorridorTests` (a click next to an unconnected corridor still gets a route) in `shade/tests.py`.
 
 ## Checking incoming data (spots and strolls)
 
