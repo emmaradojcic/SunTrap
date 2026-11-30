@@ -8,7 +8,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import services
-from .models import Building, Spot
+from .models import Building, Spot, Walkway
 from .schema import (
     NearestSpotCollectionSerializer,
     ShadowCollectionSerializer,
@@ -363,3 +363,53 @@ class StrollSunshineTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["shaded_m"], services.stroll_sunshine(walk, MIDSUMMER_NOON)["shaded_m"])
+
+
+class WalkingRouteTests(TestCase):
+    """
+    services.walking_route on a tiny street network around the test building:
+
+        NW ---------------- NE      north street: 110m in total, passes through the shadow
+        |       [bldg]       |
+        S                    E      start S, end E
+        |                    |
+        SW ---------------- SE      south street: 112m in total, in the sun
+    """
+
+    def setUp(self):
+        Building.objects.create(
+            footprint=itm_polygon([(CX - 10, CY - 10), (CX + 10, CY - 10), (CX + 10, CY + 10), (CX - 10, CY + 10)]),
+            height_m=20,
+        )
+        nodes = {1: (-40, 0), 2: (-40, 15), 3: (40, 15), 4: (40, 0), 5: (-40, -16), 6: (40, -16)}
+        for i, (a, b) in enumerate([(1, 2), (2, 3), (3, 4), (1, 5), (5, 6), (6, 4)], start=1):
+            (ax, ay), (bx, by) = nodes[a], nodes[b]
+            line = LineString(itm_point(CX + ax, CY + ay).coords, itm_point(CX + bx, CY + by).coords, srid=4326)
+            Walkway.objects.create(osm_id=i, highway="footway", geom=line, source=a, target=b,
+                                   length_m=services.metric_length(line))
+        self.start = itm_point(CX - 40, CY).coords
+        self.end = itm_point(CX + 40, CY).coords
+
+    def test_quickest_takes_the_shorter_shaded_street(self):
+        route = services.walking_route([self.start, self.end], "quickest", MIDSUMMER_NOON)
+        self.assertAlmostEqual(route["length_m"], 110, delta=2)
+        self.assertLess(route["sunny_percent"], 100)
+
+    def test_sunniest_detours_along_the_sunny_street(self):
+        route = services.walking_route([self.start, self.end], "sunniest", MIDSUMMER_NOON)
+        self.assertAlmostEqual(route["length_m"], 112, delta=2)
+        self.assertEqual(route["sunny_percent"], 100)
+
+    def test_at_night_sunniest_is_the_quickest(self):
+        quickest = services.walking_route([self.start, self.end], "quickest", NIGHT)
+        sunniest = services.walking_route([self.start, self.end], "sunniest", NIGHT)
+        self.assertEqual(sunniest["route"], quickest["route"])
+        self.assertIn("note", sunniest)
+
+    def test_routes_endpoint(self):
+        body = {"waypoints": {"type": "MultiPoint", "coordinates": [list(self.start), list(self.end)]},
+                "mode": "sunniest"}
+        response = APIClient().post("/api/routes/?at=2027-06-21T13:30", body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["mode"], "sunniest")
+        self.assertEqual(response.json()["route"]["type"], "LineString")

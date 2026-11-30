@@ -13,6 +13,8 @@ The same rules for every endpoint (also written at the top of `shade/views.py`):
 3. The time is always the `?at=` query parameter, e.g. `?at=2027-06-21T15:00`.
 4. All spatial queries run in PostGIS (database level) and are exposed through DRF endpoints (API level).
    Full list with "try it out" at `/api/docs/`.
+5. Queries are written with the GeoDjango ORM, not raw SQL. The only exception is pgRouting's
+   `pgr_dijkstra` (see "Walking routes" below).
 
 ## API documentation (Swagger)
 
@@ -50,13 +52,15 @@ Tests: `SpotsInSunTests`, `CourtyardTests`, `SunnySpotsEndpointTests`, `ShadowFe
 | API endpoint | `shade/views.py` | `RouteView.post` | `POST /api/routes/?at=...` with `{"waypoints": MultiPoint, "mode": "quickest"\|"sunniest"}`. Turns a `RoutingError` into a 400. |
 | Check the input | `shade/serializers.py` | `RouteRequestSerializer` | Waypoints must be a MultiPoint of 2–10 points inside County Dublin, and mode one of the two. Otherwise a 400. |
 | Plan the route | `shade/services.py` | `walking_route` | Checks the input (2–10 points, not all the same place, under ~6 km), snaps points to streets, runs `pgr_dijkstra` for each leg, joins the legs into one line. |
-| Snap to the street | `shade/services.py` | `_nearest_junction` | Finds the nearest walkway with the `<->` index operator and takes its closer end. |
+| Snap to the street | `shade/services.py` | `_nearest_junction` | ORM: nearest walkway first with `GeometryDistance` (the `<->` index operator), `Distance` checks it's within 250 m, then the closer end is used. |
+| Shadows for routing | `shade/services.py` | `walking_route` | Sunniest mode: the `building_shadows()` QuerySet is turned into SQL (`.query.sql_with_params()`) and saved to an indexed temporary table, `route_shadows`, once per request. |
 | Street costs | `shade/services.py` | `_edges_sql` | Edge list for pgRouting. Sunniest mode: cost = length + 2 × metres in shadow. |
+| Shortest path | `shade/services.py` | `walking_route` | `pgr_dijkstra` for each leg. **The only raw SQL left**: pgRouting isn't part of Django and only takes the network as an SQL text query. |
 | Sunshine numbers | `shade/services.py` | `stroll_sunshine` | How much of the finished route is in the sun. |
 
 **Errors:** problems we can explain (same start and end, too far, no route found) raise
 `RoutingError` in `services.py`, and `RouteView` sends it back as a 400 with a message.
-Tests: `RouteValidationTests` in `shade/tests.py`.
+Tests: `RouteValidationTests` and `WalkingRouteTests` (a tiny street network where sunniest takes the sunny side) in `shade/tests.py`.
 
 ## Checking incoming data (spots and strolls)
 
