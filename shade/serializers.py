@@ -69,7 +69,8 @@ class GeoJSONFeatureInputMixin:
                 raise serializers.ValidationError(
                     {"properties": 'Must be an object, e.g. {"name": "...", "category": "bench"}.'}
                 )
-            if "geometry" not in data:
+            # A partial update (PATCH) may change just the name, with no geometry.
+            if "geometry" not in data and not self.partial:
                 raise serializers.ValidationError({"geometry": "A GeoJSON Feature needs a geometry."})
         return super().to_internal_value(data)
 
