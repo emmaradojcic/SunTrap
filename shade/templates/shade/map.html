@@ -53,6 +53,9 @@
 
       <label for="time" class="visually-hidden">Time of day</label>
       <input id="time" class="daylight" type="range" min="300" max="1320" step="5" value="720">
+      <!-- The day's cloud, hour by hour, lined up under the slider: yellow is clear, grey is cloudy.
+           The weather line below says the same in words, so screen readers skip this. -->
+      <div class="cloud-strip" id="cloud-strip" aria-hidden="true" hidden></div>
       <div class="track-labels" aria-hidden="true">
         <span id="sunrise"></span>
         <span id="sunset"></span>
@@ -66,6 +69,7 @@
       </div>
 
       <p class="sun-line" id="sun-line"></p>
+      <p class="weather-line" id="weather-line" hidden></p>
     </section>
 
     <section class="filters" aria-label="Show on map">

@@ -159,6 +159,21 @@ body {
 }
 .daylight::-moz-range-track { background: transparent; }
 
+/* Cloud forecast under the slider: one block per hour */
+.cloud-strip {
+  position: relative;
+  height: 6px;
+  margin: 0 0 4px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.cloud-strip[hidden] { display: none; }
+.cloud-strip span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
 .track-labels {
   display: flex;
   justify-content: space-between;
@@ -183,6 +198,11 @@ body {
 .sun-line {
   margin: 12px 0 0;
   font-size: 0.95rem;
+}
+.weather-line {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--granite-soft);
 }
 
 /* ---------- Filters and key ---------- */

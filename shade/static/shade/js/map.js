@@ -3,6 +3,7 @@
  *
  * Everything on the map comes from the REST API:
  *   /api/sun/                  sunrise and sunset, for the slider's range
+ *   /api/weather/              the day's cloud and sunshine forecast, hour by hour
  *   /api/shadows/              building shadows for the current view and time
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
@@ -37,6 +38,7 @@
     minutes: roundTo(nowMinutes(), 5),
     categories: new Set(Object.keys(CATEGORY_NAMES)),
     lastSpots: null,
+    weather: null,       // the chosen day's forecast from /api/weather/ (null until it arrives)
     markers: new Map(),
     pin: null,
     pinIsYou: false,     // true when the pin came from "Sun near me" (the phone's location)
@@ -69,7 +71,8 @@
     // they come from. Django's security settings hide that by default, so we
     // send the site's address (just the origin, never the full page URL).
     referrerPolicy: "strict-origin-when-cross-origin",
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' +
+      ' · Weather: <a href="https://open-meteo.com/">Open-Meteo</a>',
   }).addTo(map);
 
   // Shadows get their own layer. Each shadow is drawn solid, and the whole
@@ -254,9 +257,83 @@
     $("sun-line").textContent = sun.is_up
       ? `The sun is ${Math.round(sun.elevation)}° up, in the ${compass(sun.azimuth)}.`
       : "The sun is down, so everything is in shade.";
+    // Sunny spots only get sun if the clouds let it through
+    const hour = thisHourWeather();
+    const cloudy = sun.is_up && hour && hour.sunshine_minutes < 15;
     $("summary").textContent = summary.total
-      ? `${summary.in_sun} of ${summary.total} spots in the sun`
+      ? `${summary.in_sun} of ${summary.total} spots in the sun${cloudy && summary.in_sun ? ", if the clouds part" : ""}`
       : "No spots in this part of the map";
+    showWeather(sun.is_up);
+  }
+
+  // ---------- Weather: will the clouds let the sun through? ----------
+
+  // Fetched once per date; moving the slider just looks up the right hour.
+  async function loadWeather() {
+    const date = state.date;
+    state.weather = null;
+    $("cloud-strip").hidden = true;
+    $("weather-line").hidden = true;
+    try {
+      const weather = await getJSON(`/api/weather/?at=${date}T12:00`);
+      if (date !== state.date) return;   // the date changed while we waited
+      state.weather = weather;
+      paintClouds();
+      if (state.lastSpots) showSun(state.lastSpots.sun, state.lastSpots.summary);
+    } catch (err) {
+      // The weather is extra information: without it the map still works
+      console.warn("No weather:", err.message);
+    }
+  }
+
+  function thisHourWeather() {
+    if (!state.weather || !state.weather.available) return null;
+    const hour = Math.floor(state.minutes / 60);
+    return state.weather.hours.find((h) => h.hour === hour) || null;
+  }
+
+  function showWeather(sunIsUp) {
+    const line = $("weather-line");
+    if (!state.weather) { line.hidden = true; return; }
+    line.hidden = false;
+    if (!state.weather.available) {
+      line.textContent = `${state.weather.message} The map shows a clear sky.`;
+      return;
+    }
+    const h = thisHourWeather();
+    if (!h) { line.hidden = true; return; }
+    let text = `${h.sky} (${h.cloud_cover}% cloud)`;
+    if (sunIsUp) {
+      if (h.sunshine_minutes >= 45) text += ", so expect sunshine.";
+      else if (h.sunshine_minutes >= 15) text += `, about ${h.sunshine_minutes} minutes of sunshine this hour.`;
+      else text += ", so little direct sun this hour.";
+    } else {
+      text += ".";
+    }
+    line.textContent = text;
+  }
+
+  // One block per hour under the slider, from sunny yellow (clear) to grey (overcast)
+  function paintClouds() {
+    const strip = $("cloud-strip");
+    strip.replaceChildren();
+    if (!state.weather || !state.weather.available) { strip.hidden = true; return; }
+    const slider = $("time");
+    const min = +slider.min;
+    const max = +slider.max;
+    const pct = (m) => (((m - min) / (max - min)) * 100).toFixed(2);
+    for (const h of state.weather.hours) {
+      const start = Math.max(h.hour * 60, min);
+      const end = Math.min(h.hour * 60 + 60, max);
+      if (end <= start) continue;   // outside the slider's range
+      const block = document.createElement("span");
+      block.style.left = `${pct(start)}%`;
+      block.style.width = `${pct(end) - pct(start)}%`;
+      block.style.background = `color-mix(in srgb, var(--mist) ${h.cloud_cover}%, var(--noon))`;
+      block.title = `${String(h.hour).padStart(2, "0")}:00 · ${h.cloud_cover}% cloud`;
+      strip.append(block);
+    }
+    strip.hidden = false;
   }
 
   function showError(message) {
@@ -309,7 +386,7 @@
     stopPlaying();
     state.date = iso;
     $("date").value = iso;
-    loadDay().then(refresh);
+    loadDay().then(() => { loadWeather(); refresh(); });
   }
 
   // Each step waits until the map has finished redrawing before moving on.
@@ -1149,7 +1226,7 @@
 
   $("date").value = state.date;
   loadUser();
-  loadDay().then(refresh);
+  loadDay().then(() => { loadWeather(); refresh(); });
 
   // ---------- Installable app ----------
 
