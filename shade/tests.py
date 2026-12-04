@@ -822,3 +822,9 @@ class InstallableAppTests(TestCase):
         response = self.client.get("/offline/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "You're offline")
+
+    def test_install_link_starts_hidden(self):
+        # map.js only shows it when the browser says Sun Trap can be installed
+        page = self.client.get("/").content.decode()
+        self.assertIn('id="install-btn" class="link-btn" type="button" hidden', page)
+        self.assertIn("Add to Home Screen", page)
