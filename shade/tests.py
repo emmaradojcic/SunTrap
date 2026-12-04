@@ -783,3 +783,28 @@ class WalkAreaTests(StreetNetworkTestCase):
         response = APIClient().get("/api/spots/within-walk/", {"lat": lat, "lon": lon, "minutes": 60})
         self.assertEqual(response.status_code, 400)
         self.assertIn("minutes", response.json())
+
+
+# ---------------------------------------------------------------------------
+# Installable app (PWA)
+# ---------------------------------------------------------------------------
+
+class InstallableAppTests(TestCase):
+    """The page links a web app manifest that phones can use to install Sun Trap."""
+
+    def test_manifest_is_valid_json_with_icons(self):
+        response = self.client.get("/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/manifest+json")
+        manifest = json.loads(response.content)
+        self.assertEqual(manifest["name"], "Sun Trap")
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        sizes = {icon["sizes"] for icon in manifest["icons"]}
+        self.assertEqual(sizes, {"192x192", "512x512"})  # the two sizes Chrome needs to offer "Install"
+        self.assertIn("maskable", {icon["purpose"] for icon in manifest["icons"]})
+
+    def test_map_page_links_the_manifest(self):
+        page = self.client.get("/").content.decode()
+        self.assertIn('rel="manifest" href="/manifest.webmanifest"', page)
+        self.assertIn('name="theme-color"', page)
