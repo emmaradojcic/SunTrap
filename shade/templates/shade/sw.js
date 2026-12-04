@@ -24,10 +24,28 @@ const OFFLINE_URL = "{% url 'offline' %}";
 
 // Saved when the service worker is installed. Our own files must all be saved or the
 // install fails and is tried again later; the libraries are saved if their sites answer.
+// main.js imports the other modules by their plain names ("./config.js"), so they're
+// listed by plain name: Django can't put versioned names in import lines when modules
+// import each other, as some of these do.
 const OWN_FILES = [
   OFFLINE_URL,
   "{% static 'shade/css/map.css' %}",
-  "{% static 'shade/js/map.js' %}",
+  "{% get_static_prefix %}shade/js/account.js",
+  "{% get_static_prefix %}shade/js/api.js",
+  "{% get_static_prefix %}shade/js/config.js",
+  "{% get_static_prefix %}shade/js/day.js",
+  "{% get_static_prefix %}shade/js/helpers.js",
+  "{% static 'shade/js/main.js' %}",
+  "{% get_static_prefix %}shade/js/mapview.js",
+  "{% get_static_prefix %}shade/js/nearby.js",
+  "{% get_static_prefix %}shade/js/pwa.js",
+  "{% get_static_prefix %}shade/js/refresh.js",
+  "{% get_static_prefix %}shade/js/reminders.js",
+  "{% get_static_prefix %}shade/js/spot-editor.js",
+  "{% get_static_prefix %}shade/js/spots.js",
+  "{% get_static_prefix %}shade/js/strolls.js",
+  "{% get_static_prefix %}shade/js/ui.js",
+  "{% get_static_prefix %}shade/js/weather.js",
   "{% static 'shade/icons/favicon-32.png' %}",
   "{% static 'shade/icons/icon-192.png' %}",
 ];
@@ -41,11 +59,11 @@ const PRECACHE = OWN_FILES.concat(LIBRARIES);
 // Other sites whose files are safe to keep (fixed library versions and fonts)
 const LIBRARY_HOSTS = ["cdn.jsdelivr.net", "unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com"];
 
-// The cache's name comes from the list above, so a new version of map.js or map.css
+// The cache's name comes from the list above, so a new version of any module or map.css
 // (a new file name) means a new cache, and the old one is deleted on "activate".
 const CACHE = "suntrap-" + shortHash(PRECACHE.join("|"));
 
-// Versioned static file, e.g. /static/shade/js/map.3f2a9c1b7d4e.js
+// Versioned static file, e.g. /static/shade/js/main.3f2a9c1b7d4e.js
 const VERSIONED = /\.[0-9a-f]{12}\.\w+$/;
 
 self.addEventListener("install", (event) => {

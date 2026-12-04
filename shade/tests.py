@@ -818,7 +818,8 @@ class InstallableAppTests(TestCase):
         self.assertIn("no-cache", response["Cache-Control"])  # so browsers notice new versions
         script = response.content.decode()
         self.assertIn('const OFFLINE_URL = "/offline/"', script)
-        self.assertIn("/static/shade/js/map", script)  # the page's own files are pre-cached
+        self.assertIn("/static/shade/js/main", script)  # the page's own files are pre-cached
+        self.assertIn("/static/shade/js/reminders", script)  # every module, so the app opens offline
 
     def test_offline_page(self):
         response = self.client.get("/offline/")
@@ -826,7 +827,7 @@ class InstallableAppTests(TestCase):
         self.assertContains(response, "You're offline")
 
     def test_install_link_starts_hidden(self):
-        # map.js only shows it when the browser says Sun Trap can be installed
+        # pwa.js only shows it when the browser says Sun Trap can be installed
         page = self.client.get("/").content.decode()
         self.assertIn('id="install-btn" class="link-btn" type="button" hidden', page)
         self.assertIn("Add to Home Screen", page)

@@ -28,7 +28,7 @@
     <div class="account" id="account">
       <!-- Only shown on phones: collapses the panel so the map gets the whole screen -->
       <button id="panel-hide" class="link-btn panel-hide" type="button" aria-controls="panel" aria-expanded="true">Hide controls</button>
-      <!-- Only shown when the browser can install Sun Trap (see "Installable app" in map.js) -->
+      <!-- Only shown when the browser can install Sun Trap (see pwa.js) -->
       <button id="install-btn" class="link-btn" type="button" hidden>Install app</button>
       <span id="account-name"></span>
       <button id="login-btn" class="link-btn" type="button">Log in</button>
@@ -125,7 +125,7 @@
     </section>
 
     <section class="nearby" aria-label="Sunshine near your pin">
-      <!-- Uses the phone's location (see "Sun near me" in map.js); hidden if the browser can't -->
+      <!-- Uses the phone's location (see nearby.js); hidden if the browser can't -->
       <button id="locate" class="btn btn-sm btn-sun locate-btn" type="button">Sun near me</button>
       <p class="hint" id="nearby-hint">Tap the map, or use Sun near me, to find the nearest sunshine.</p>
       <ol class="nearby-list" id="nearby-list"></ol>
@@ -211,6 +211,7 @@
   </dialog>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="{% static 'shade/js/map.js' %}"></script>
+  <!-- The map's code, split into one ES module per feature (shade/static/shade/js/); main.js imports the rest -->
+  <script type="module" src="{% static 'shade/js/main.js' %}"></script>
 </body>
 </html>

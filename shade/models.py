@@ -70,7 +70,7 @@ class SunAlert(models.Model):
     """
     "Remind me when it's sunny": someone watching a spot. It carries on every day
     until they turn it off. The app works out the spot's sunny times each day and
-    notifies them 15 minutes before each one (see /api/alerts/upcoming/ and map.js).
+    notifies them 15 minutes before each one (see /api/alerts/upcoming/ and reminders.js).
     """
 
     MAX_PER_USER = 20   # each one costs a day's sun check, so keep the list sensible
