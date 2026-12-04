@@ -2,7 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .auth_views import LoginView, LogoutView, MeView, RegisterView
-from .views import RouteView, ShadowsView, SpotViewSet, StrollViewSet, SunView
+from .views import RouteView, ShadowsView, SpotViewSet, StrollViewSet, SunView, WeatherView
 
 router = DefaultRouter()
 router.register("spots", SpotViewSet, basename="spot")
@@ -10,6 +10,7 @@ router.register("strolls", StrollViewSet, basename="stroll")
 
 urlpatterns = [
     path("sun/", SunView.as_view(), name="sun"),
+    path("weather/", WeatherView.as_view(), name="weather"),
     path("shadows/", ShadowsView.as_view(), name="shadows"),
     path("routes/", RouteView.as_view(), name="routes"),
     path("auth/me/", MeView.as_view(), name="auth-me"),

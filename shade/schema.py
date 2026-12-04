@@ -149,6 +149,26 @@ class RouteResponseSerializer(SunshineSerializer):
     note = serializers.CharField(required=False, help_text="Only present when there's something to explain.")
 
 
+
+# ---------- Weather ----------
+
+class WeatherHourSerializer(serializers.Serializer):
+    hour = serializers.IntegerField(help_text="Hour of the day in Dublin, 0 to 23.")
+    cloud_cover = serializers.IntegerField(help_text="How much of the sky is cloud, 0 to 100%.")
+    sunshine_minutes = serializers.IntegerField(help_text="Minutes of sunshine expected in this hour, 0 to 60.")
+    sky = serializers.CharField(help_text="Clear skies, Partly cloudy, Mostly cloudy or Overcast.")
+
+
+class WeatherSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    time = serializers.DateTimeField(help_text="The moment asked about, in Dublin time.")
+    available = serializers.BooleanField(help_text="False when there's no forecast for this date, or Open-Meteo didn't answer.")
+    message = serializers.CharField(allow_null=True, help_text="Why there's no forecast, or null.")
+    hours = WeatherHourSerializer(many=True, help_text="The whole day, hour by hour. Empty when not available.")
+    this_hour = WeatherHourSerializer(allow_null=True, help_text="The hour containing the time asked about.")
+    source = serializers.CharField(help_text="Where the forecast comes from.")
+
+
 # ---------- Accounts ----------
 
 class UserInfoSerializer(serializers.Serializer):

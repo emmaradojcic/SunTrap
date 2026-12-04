@@ -3,6 +3,7 @@ REST API views for Sun Trap.
 
 Endpoints (all under /api/):
     sun/                      sun position, sunrise and sunset for a time
+    weather/                  cloud cover and sunshine forecast for the day, hour by hour
     shadows/                  building shadows as GeoJSON
     spots/                    spots: list, create, read, update, delete
     spots/sunny/              every spot flagged in sun or in shade
@@ -32,7 +33,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import services
+from . import services, weather
 from .models import Spot, Stroll
 from .permissions import IsOwnerOrReadOnly
 from .schema import (
@@ -44,6 +45,7 @@ from .schema import (
     SunnySpotCollectionSerializer,
     SunshineSerializer,
     WalkAreaCollectionSerializer,
+    WeatherSerializer,
 )
 from .serializers import (
     AreaQuerySerializer,
@@ -91,6 +93,17 @@ class SunView(APIView):
         query = validated_query(request, AtQuerySerializer)
         sun = services.sun_position(query.get("at"))
         return Response({**sun.as_dict(), **services.sun_times(sun.when)})
+
+
+class WeatherView(APIView):
+    """Is the sky clear enough for the sun to get through? (Open-Meteo forecast, see weather.py)"""
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(parameters=[AtQuerySerializer], responses={200: WeatherSerializer, 400: BAD_INPUT},
+                   summary="Cloud cover and sunshine forecast for the day")
+    def get(self, request):
+        query = validated_query(request, AtQuerySerializer)
+        return Response(weather.weather_at(query.get("at")))
 
 
 class ShadowsView(APIView):
