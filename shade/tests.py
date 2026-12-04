@@ -28,7 +28,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import services, weather
-from .models import Building, Spot, Stroll, Walkway
+from .models import Building, Spot, Stroll, SunAlert, Walkway
 from .schema import (
     NearestSpotCollectionSerializer,
     ShadowCollectionSerializer,
@@ -994,3 +994,76 @@ class SunTimesTests(TestCase):
         response = APIClient().get(f"/api/spots/{self.open_spot.pk}/sun-times/", {"date": "soon"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("date", response.json())
+
+
+# ---------------------------------------------------------------------------
+# Sun reminders
+# ---------------------------------------------------------------------------
+
+class SunAlertTests(TestCase):
+    """/api/alerts/ : watch a spot to be reminded when it gets sun."""
+
+    def setUp(self):
+        cache.clear()
+        self.emma = User.objects.create_user("emma", password="sunny-dublin-77")
+        self.other = User.objects.create_user("other", password="sunny-dublin-77")
+        self.spot = make_spot("Out in the open", -600, 0)
+        self.client = APIClient()
+        self.client.force_authenticate(self.emma)
+
+    def test_logged_out_users_cannot_use_reminders(self):
+        client = APIClient()
+        self.assertEqual(client.get("/api/alerts/").status_code, 403)
+        self.assertEqual(client.post("/api/alerts/", {"spot": self.spot.pk}, format="json").status_code, 403)
+
+    def test_add_list_and_remove_a_reminder(self):
+        response = self.client.post("/api/alerts/", {"spot": self.spot.pk}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["spot_name"], "Out in the open")
+        self.assertEqual([a["spot"] for a in self.client.get("/api/alerts/").json()], [self.spot.pk])
+        alert_id = response.json()["id"]
+        self.assertEqual(self.client.delete(f"/api/alerts/{alert_id}/").status_code, 204)
+        self.assertFalse(SunAlert.objects.exists())
+
+    def test_one_reminder_per_spot(self):
+        self.client.post("/api/alerts/", {"spot": self.spot.pk}, format="json")
+        response = self.client.post("/api/alerts/", {"spot": self.spot.pk}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("already have a reminder", response.json()["spot"][0])
+
+    def test_unknown_spot_is_a_400(self):
+        response = self.client.post("/api/alerts/", {"spot": 999999}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("spot", response.json())
+
+    def test_there_is_a_limit(self):
+        for i in range(SunAlert.MAX_PER_USER):
+            SunAlert.objects.create(user=self.emma, spot=make_spot(f"Bench {i}", i, 0))
+        response = self.client.post("/api/alerts/", {"spot": self.spot.pk}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("up to", response.json()["spot"][0])
+
+    def test_you_only_see_and_remove_your_own(self):
+        theirs = SunAlert.objects.create(user=self.other, spot=self.spot)
+        self.assertEqual(self.client.get("/api/alerts/").json(), [])
+        self.assertEqual(self.client.delete(f"/api/alerts/{theirs.pk}/").status_code, 404)
+        self.assertTrue(SunAlert.objects.filter(pk=theirs.pk).exists())
+
+    @mock.patch("shade.weather.requests.get")
+    def test_upcoming_gives_each_spots_sunny_windows(self, get):
+        SunAlert.objects.create(user=self.emma, spot=self.spot)
+        SunAlert.objects.create(user=self.other, spot=make_spot("Someone else's", 0, 0))
+        data = self.client.get("/api/alerts/upcoming/", {"date": "2027-06-21"}).json()
+        self.assertEqual(data["date"], "2027-06-21")
+        self.assertEqual(len(data["alerts"]), 1)   # only yours
+        alert = data["alerts"][0]
+        self.assertEqual(alert["spot_name"], "Out in the open")
+        self.assertAlmostEqual(alert["lon"], self.spot.location.x)
+        self.assertEqual(len(alert["windows"]), 1)   # out in the open: sunny all day
+        self.assertFalse(data["weather_available"])  # too far ahead for a forecast
+        get.assert_not_called()
+
+    def test_reminders_go_when_the_spot_is_deleted(self):
+        SunAlert.objects.create(user=self.emma, spot=self.spot)
+        self.spot.delete()
+        self.assertFalse(SunAlert.objects.exists())

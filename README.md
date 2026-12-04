@@ -116,7 +116,7 @@ All configuration comes from `.env`. See [`.env.example`](.env.example). No secr
 docker compose exec web python manage.py test shade
 ```
 
-92 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page, the weather forecast and each spot's sun times (with Open-Meteo faked, so the tests never need the internet). Django runs them against a temporary test database, so your real data isn't affected.
+100 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page, the weather forecast, each spot's sun times and sun reminders (with Open-Meteo faked, so the tests never need the internet). Django runs them against a temporary test database, so your real data isn't affected.
 
 ## Cloud deployment (Azure)
 
@@ -360,6 +360,9 @@ Most endpoints take `?at=2027-06-21T15:00` (Dublin time, defaults to now) and `?
 | GET / POST | `/api/strolls/` | Logged in | Your saved strolls, or save one |
 | GET / PATCH / DELETE | `/api/strolls/{id}/` | Owner | One of your strolls |
 | GET | `/api/strolls/{id}/sunshine/` | Owner | How sunny a saved stroll is at a given time |
+| GET / POST | `/api/alerts/` | Logged in | Your sun reminders / watch a spot (`{"spot": 12}`) |
+| DELETE | `/api/alerts/{id}/` | Owner | Stop a reminder |
+| GET | `/api/alerts/upcoming/` | Logged in | The sunny windows on a day (`?date=`) for every spot you're watching |
 | GET | `/api/auth/me/` | Anyone | Who is logged in (also sets the CSRF cookie) |
 | POST | `/api/auth/login/`, `/api/auth/logout/`, `/api/auth/register/` | Anyone | Accounts |
 

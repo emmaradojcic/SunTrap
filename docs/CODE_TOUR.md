@@ -150,6 +150,21 @@ Tests: `WeatherTests` in `shade/tests.py` (Open-Meteo is replaced with `mock.pat
 
 Tests: `SunTimesTests` in `shade/tests.py`.
 
+## Sun reminders ("tell me when it's sunny there")
+
+| Part | File | Where | What it does |
+|---|---|---|---|
+| Model | `shade/models.py` | `SunAlert` (migration `0004_sunalert`) | A user watching a spot. One per user and spot (`UniqueConstraint`), up to 20 each. Deleted with the spot or the user. |
+| API | `shade/views.py` | `SunAlertViewSet` → `/api/alerts/` | List, add (`{"spot": 12}`), remove. Logged in only, and you only see your own (others' are a 404). No editing: a reminder is on or off. |
+| Validation | `shade/serializers.py` | `SunAlertSerializer.validate_spot` | "You already have a reminder for this spot", and the limit of 20. |
+| Today's times | `shade/views.py` | `SunAlertViewSet.upcoming` → `/api/alerts/upcoming/?date=` | Every watched spot's sunny windows with the forecast, in one request (each spot's day is cached). |
+| Popup button | `map.js` | `remindButtonHtml`, `toggleReminder` | "Remind me when it's sunny" / "Reminders on · Stop". Asks for notification permission on the tap that turns it on (browsers only allow asking then). Logged out, it opens the login dialog. |
+| Timers and notifications | `map.js` | `loadReminders`, `scheduleReminder`, `notifySun` | Sets a timer for 15 minutes before each window, skipping windows the forecast says will get no sunshine. The notification goes through the service worker (`registration.showNotification`), which Android needs. Each window is announced once (remembered in `localStorage`). Reloaded every 30 minutes for a new day and fresher forecasts. Works while Sun Trap is open, in a tab or installed; it can't wake a closed app (that would need Web Push and a server-side scheduler). |
+| Panel list | `map.html`, `map.js` | "Sun reminders" section | Each watched spot with "next sun 13:10 (mostly cloudy)", "sunny now until 15:40" or "no more sun today", and Stop. Clicking a name flies to the spot and opens its popup. |
+| Tapping a notification | `shade/templates/shade/sw.js` | `notificationclick` | Brings Sun Trap to the front, or opens it. |
+
+Tests: `SunAlertTests` in `shade/tests.py`.
+
 ## Production setup
 
 | What | File | Where | What it does |
