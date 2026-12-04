@@ -316,6 +316,16 @@ body {
   cursor: pointer;
 }
 
+/* "How to install" note for iPhones, under the account row */
+.install-hint {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--sun);
+  border-radius: 6px;
+  background: var(--limestone-edge);
+  color: var(--granite);
+}
+
 .actions {
   display: flex;
   gap: 8px;

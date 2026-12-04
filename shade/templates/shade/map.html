@@ -28,10 +28,17 @@
     <div class="account" id="account">
       <!-- Only shown on phones: collapses the panel so the map gets the whole screen -->
       <button id="panel-hide" class="link-btn panel-hide" type="button" aria-controls="panel" aria-expanded="true">Hide controls</button>
+      <!-- Only shown when the browser can install Sun Trap (see "Installable app" in map.js) -->
+      <button id="install-btn" class="link-btn" type="button" hidden>Install app</button>
       <span id="account-name"></span>
       <button id="login-btn" class="link-btn" type="button">Log in</button>
       <button id="logout-btn" class="link-btn" type="button" hidden>Log out</button>
     </div>
+    <!-- iPhone/iPad: Safari has no install button for pages, so this says how to do it -->
+    <p id="install-hint" class="hint install-hint" role="status" hidden>
+      To install, tap <strong>Share</strong> <span aria-hidden="true">(the square with an arrow)</span>,
+      then <strong>Add to Home Screen</strong>.
+    </p>
 
     <header class="panel-head">
       <h1 class="brand">Sun Trap</h1>
