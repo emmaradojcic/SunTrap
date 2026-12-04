@@ -6,6 +6,8 @@ Sun Trap is a location-based web app that works out which beer gardens, café te
 
 Built for the Advanced Web Mapping module (CA1), TU Dublin.
 
+**Live site:** https://suntrap-emma.spaincentral.cloudapp.azure.com (API documentation at [`/api/docs/`](https://suntrap-emma.spaincentral.cloudapp.azure.com/api/docs/))
+
 ![The Sun Trap map on an October afternoon: building shadows in indigo, sunny spots in yellow, shaded spots in grey](docs/screenshots/map-overview.png)
 
 ---
@@ -15,17 +17,18 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 1. [Features](#features)
 2. [Technology stack](#technology-stack)
 3. [Setup (local Docker deployment)](#setup-local-docker-deployment)
-4. [Test credentials](#test-credentials)
-5. [User guide](#user-guide)
-6. [Architecture](#architecture)
-7. [How the shadows are calculated](#how-the-shadows-are-calculated)
-8. [Spatial queries](#spatial-queries)
-9. [Database schema](#database-schema)
-10. [API documentation](#api-documentation)
-11. [Security](#security)
-12. [Known issues and limitations](#known-issues-and-limitations)
-13. [Screenshots](#screenshots)
-14. [Data sources and credits](#data-sources-and-credits)
+4. [Cloud deployment (Azure)](#cloud-deployment-azure)
+5. [Test credentials](#test-credentials)
+6. [User guide](#user-guide)
+7. [Architecture](#architecture)
+8. [How the shadows are calculated](#how-the-shadows-are-calculated)
+9. [Spatial queries](#spatial-queries)
+10. [Database schema](#database-schema)
+11. [API documentation](#api-documentation)
+12. [Security](#security)
+13. [Known issues and limitations](#known-issues-and-limitations)
+14. [Screenshots](#screenshots)
+15. [Data sources and credits](#data-sources-and-credits)
 
 ---
 
@@ -51,12 +54,12 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 | Sun position | `astral` (solar elevation and azimuth for Dublin) |
 | Front end | Leaflet 1.9.4, Bootstrap 5.3.3, plain JavaScript (`fetch`), OpenStreetMap tiles |
 | Data | OpenStreetMap via the Overpass API (buildings, outdoor spots, walking network) |
-| Deployment | Docker Compose: `web` (Django), `db` (PostGIS + pgRouting), `pgadmin`, on a custom bridge network `172.28.0.0/16` |
+| Deployment | Development: Docker Compose with `web` (Django `runserver`), `db` (PostGIS + pgRouting), `pgadmin`, on a custom bridge network `172.28.0.0/16`. Production: Azure Ubuntu VM running `docker-compose.prod.yml` with Caddy (automatic HTTPS), Gunicorn and PostGIS |
 | Admin tools | Django admin (with map widgets), pgAdmin 4 |
 
 ## Setup (local Docker deployment)
 
-The brief requires a local containerised deployment, which this is. Cloud deployment is planned for CA2.
+This runs the whole app on your own machine for development. For the live version on Azure, see [Cloud deployment (Azure)](#cloud-deployment-azure).
 
 **You need:** Docker Desktop (with WSL 2 on Windows) and Git.
 
@@ -114,6 +117,69 @@ docker compose exec web python manage.py test shade
 ```
 
 72 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area and routing around unconnected paths. Django runs them against a temporary test database, so your real data isn't affected.
+
+## Cloud deployment (Azure)
+
+The live site runs at **https://suntrap-emma.spaincentral.cloudapp.azure.com**.
+
+### How it's set up
+
+```
+Internet ──HTTPS──▶ Caddy (ports 80/443) ──▶ Gunicorn + Django (web:8000) ──▶ PostGIS + pgRouting (db:5432)
+                    └──────────── Docker Compose on an Azure Ubuntu 24.04 VM ────────────┘
+```
+
+| Part | Choice | Why |
+|---|---|---|
+| Cloud | Microsoft Azure, Azure for Students subscription | Free credit through TU Dublin |
+| Server | Ubuntu Server 24.04 LTS VM, size Standard_D2s_v4 (2 vCPUs, 8 GB RAM), region Spain Central | Student subscriptions only allow a few regions, and the cheaper B-series sizes weren't available in any of them |
+| Address | Azure DNS name label `suntrap-emma` | Gives a stable host name, which Let's Encrypt needs for a certificate |
+| Firewall | Azure network security group: only ports 22 (SSH), 80 and 443 open | The database and Gunicorn aren't reachable from outside |
+| Containers | [`docker-compose.prod.yml`](docker-compose.prod.yml): `db`, `web`, `caddy` | The same images as development, but with production settings |
+| HTTPS | [`Caddyfile`](Caddyfile) | Caddy gets and renews a free Let's Encrypt certificate by itself and redirects http:// to https:// |
+| Settings | `.env.prod` on the server only (template: [`.env.prod.example`](.env.prod.example)) | `DEBUG=False`, random secret key and database password, HSTS on |
+| Code | `git clone` over SSH with a read-only GitHub deploy key | The server can read this one repository and nothing else |
+
+### Setting it up from scratch
+
+1. **Create the VM** in the Azure portal: Ubuntu Server 24.04 LTS, SSH public key login, inbound ports 22, 80 and 443. On the VM's Overview page, set a **DNS name label**.
+2. **Log in and install Docker:**
+   ```bash
+   ssh -i ~/.ssh/suntrap_azure emma@suntrap-emma.spaincentral.cloudapp.azure.com
+   sudo apt update && sudo apt upgrade -y
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo usermod -aG docker $USER      # then log out and back in
+   ```
+3. **Get the code.** Make a key on the server (`ssh-keygen -t ed25519 -f ~/.ssh/github_deploy`), add the `.pub` file as a read-only **deploy key** in the GitHub repository settings, then:
+   ```bash
+   git clone git@github.com:emmaradojcic/SunTrap.git ~/SunTrap
+   cd ~/SunTrap
+   ```
+4. **Copy the OpenStreetMap cache** (optional, so the server uses exactly the same data). From the laptop:
+   ```bash
+   scp data/raw/*.json emma@<server>:~/SunTrap/data/raw/
+   ```
+   On the server, `sudo chown -R 1000:1000 data`, because the app runs as user 1000 inside the container.
+5. **Create `.env.prod`** from `.env.prod.example`. Set the site address in `SITE_ADDRESS`, `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`, and generate the secrets with `openssl rand -hex 32`. Then `chmod 600 .env.prod`.
+6. **Start everything, then load the data and make an admin account:**
+   ```bash
+   docker compose -f docker-compose.prod.yml up -d --build
+   docker compose -f docker-compose.prod.yml exec web python manage.py import_osm
+   docker compose -f docker-compose.prod.yml exec web python manage.py createsuperuser
+   ```
+   Migrations run automatically every time the `web` container starts.
+
+### Updating the live site
+
+After pushing new commits to GitHub:
+
+```bash
+cd ~/SunTrap
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Useful checks: `docker compose -f docker-compose.prod.yml ps` (are all three running?) and `docker compose -f docker-compose.prod.yml logs web` (errors with tracebacks).
 
 ## Test credentials
 
@@ -320,7 +386,7 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 - **Spots inside buildings.** OSM often places a pub as a point inside its own building. That building's shadow is ignored for that spot, which is usually right for beer gardens and terraces but not always.
 - **Sunniest route is a trade-off.** It uses a fixed shade penalty (each shaded metre counts as 3 metres). It's good at short sunny detours, but it isn't a guarantee of the absolute sunniest path.
 - **Overpass is unreliable.** The OpenStreetMap download servers are often overloaded. Mitigations: mirror fallback and a local cache.
-- **Development server.** Django runs with `runserver` and `DEBUG=True`. A production setup (Gunicorn behind Nginx, `DEBUG=False`, HTTPS) was optional for CA1 and is planned for the CA2 cloud deployment.
+- **Single server.** The live site is one Azure VM with the database on the same machine. That's plenty for this project, but there's no failover, and database backups would be the next thing to add.
 - **Map tiles.** They come from OpenStreetMap's volunteer-run tile server, which is fine for light use like this but not for a public launch.
 - **Login rate limit storage.** The rate limit uses Django's in-memory cache, so it resets when the server restarts.
 
