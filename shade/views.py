@@ -11,6 +11,8 @@ Endpoints (all under /api/):
     spots/within-walk/        the area you can walk to in a few minutes, and the spots in it
     spots/{id}/sun-times/     when a spot is in the sun on a day, with the cloud forecast
     strolls/                  your saved strolls: list, create, read, update, delete
+    alerts/                   your sun reminders: list, add (watch a spot), remove
+    alerts/upcoming/          today's sunny windows for every spot you're watching
     strolls/{id}/sunshine/    how much of a saved stroll is sunny
     strolls/check/            how much of a route is sunny, without saving it (POST)
     routes/                   plan walking directions along real streets, quickest or sunniest (POST)
@@ -28,14 +30,14 @@ import json
 
 from django.contrib.gis.geos import Polygon
 from drf_spectacular.utils import extend_schema
-from rest_framework import permissions, viewsets
+from rest_framework import mixins, permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import services, weather
-from .models import Spot, Stroll
+from .models import Spot, Stroll, SunAlert
 from .permissions import IsOwnerOrReadOnly
 from .schema import (
     BAD_INPUT,
@@ -45,6 +47,7 @@ from .schema import (
     SunDaySerializer,
     SunnySpotCollectionSerializer,
     SpotSunTimesSerializer,
+    UpcomingAlertsSerializer,
     SunshineSerializer,
     WalkAreaCollectionSerializer,
     WeatherSerializer,
@@ -60,6 +63,7 @@ from .serializers import (
     SpotSerializer,
     StrollCheckSerializer,
     StrollSerializer,
+    SunAlertSerializer,
     SunnySpotSerializer,
     WalkAreaQuerySerializer,
 )
@@ -281,3 +285,46 @@ class StrollViewSet(viewsets.ModelViewSet):
         serializer = StrollCheckSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return Response(services.stroll_sunshine(serializer.validated_data["path"], query.get("at")))
+
+
+# ---------------------------------------------------------------------------
+# Sun reminders
+# ---------------------------------------------------------------------------
+
+class SunAlertViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.RetrieveModelMixin,
+                      mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    """
+    "Remind me when it's sunny". You must be logged in, and you only see your own.
+    There's nothing to edit: you add a reminder for a spot, or remove it.
+    """
+
+    serializer_class = SunAlertSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # API docs generation
+            return SunAlert.objects.none()
+        return SunAlert.objects.filter(user=self.request.user).select_related("spot").order_by("spot__name")
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    @extend_schema(parameters=[DayQuerySerializer], responses={200: UpcomingAlertsSerializer, 400: BAD_INPUT},
+                   summary="The sunny windows on a day for every spot you're watching")
+    @action(detail=False, methods=["get"])
+    def upcoming(self, request):
+        q = validated_query(request, DayQuerySerializer)
+        day = q.get("date") or services.to_dublin_time().date()
+        alerts, weather_available = [], False
+        for alert in self.get_queryset():
+            windows = services.spot_sun_windows(alert.spot, day)   # cached for a day per spot
+            windows, weather_available, _ = weather.weather_for_windows(windows, day)
+            alerts.append({
+                "id": alert.pk,
+                "spot": alert.spot_id,
+                "spot_name": alert.spot.name,
+                "lon": alert.spot.location.x,
+                "lat": alert.spot.location.y,
+                "windows": windows,
+            })
+        return Response({"date": day.isoformat(), "weather_available": weather_available, "alerts": alerts})

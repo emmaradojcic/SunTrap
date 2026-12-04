@@ -2,11 +2,12 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .auth_views import LoginView, LogoutView, MeView, RegisterView
-from .views import RouteView, ShadowsView, SpotViewSet, StrollViewSet, SunView, WeatherView
+from .views import RouteView, ShadowsView, SpotViewSet, StrollViewSet, SunAlertViewSet, SunView, WeatherView
 
 router = DefaultRouter()
 router.register("spots", SpotViewSet, basename="spot")
 router.register("strolls", StrollViewSet, basename="stroll")
+router.register("alerts", SunAlertViewSet, basename="alert")
 
 urlpatterns = [
     path("sun/", SunView.as_view(), name="sun"),

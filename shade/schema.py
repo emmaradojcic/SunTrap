@@ -196,6 +196,22 @@ class SpotSunTimesSerializer(serializers.Serializer):
     weather_message = serializers.CharField(allow_null=True, help_text="Why there's no forecast, or null.")
 
 
+
+class UpcomingAlertSerializer(serializers.Serializer):
+    id = serializers.IntegerField(help_text="The reminder's id (DELETE /api/alerts/{id}/ to stop it).")
+    spot = serializers.IntegerField()
+    spot_name = serializers.CharField()
+    lon = serializers.FloatField(help_text="Where the spot is.")
+    lat = serializers.FloatField()
+    windows = SunWindowSerializer(many=True, help_text="The spot's sunny windows on the day.")
+
+
+class UpcomingAlertsSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    weather_available = serializers.BooleanField()
+    alerts = UpcomingAlertSerializer(many=True)
+
+
 # ---------- Accounts ----------
 
 class UserInfoSerializer(serializers.Serializer):

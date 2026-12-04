@@ -13,7 +13,7 @@ from rest_framework import serializers
 from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
-from .models import Spot, Stroll
+from .models import Spot, Stroll, SunAlert
 from .services import DEFAULT_BBOX, ROUTE_MODES, metric_length
 
 User = get_user_model()
@@ -246,6 +246,27 @@ class AtQuerySerializer(serializers.Serializer):
         required=False,
         help_text="Date and time in Dublin, e.g. 2027-06-21T15:00. Defaults to now.",
     )
+
+
+class SunAlertSerializer(serializers.ModelSerializer):
+    """A sun reminder: send {"spot": 12} to watch spot 12."""
+
+    spot_name = serializers.CharField(source="spot.name", read_only=True)
+
+    class Meta:
+        model = SunAlert
+        fields = ["id", "spot", "spot_name", "created_at"]
+        read_only_fields = ["created_at"]
+
+    def validate_spot(self, spot):
+        user = self.context["request"].user
+        alerts = SunAlert.objects.filter(user=user)
+        if alerts.filter(spot=spot).exists():
+            raise serializers.ValidationError("You already have a reminder for this spot.")
+        if alerts.count() >= SunAlert.MAX_PER_USER:
+            raise serializers.ValidationError(
+                f"You can have up to {SunAlert.MAX_PER_USER} reminders. Stop one to add another.")
+        return spot
 
 
 class DayQuerySerializer(serializers.Serializer):
