@@ -828,3 +828,8 @@ class InstallableAppTests(TestCase):
         page = self.client.get("/").content.decode()
         self.assertIn('id="install-btn" class="link-btn" type="button" hidden', page)
         self.assertIn("Add to Home Screen", page)
+
+    def test_sun_near_me_button(self):
+        page = self.client.get("/").content.decode()
+        self.assertIn('id="locate"', page)
+        self.assertIn("Sun near me", page)

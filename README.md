@@ -116,7 +116,7 @@ All configuration comes from `.env`. See [`.env.example`](.env.example). No secr
 docker compose exec web python manage.py test shade
 ```
 
-77 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page. Django runs them against a temporary test database, so your real data isn't affected.
+78 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page. Django runs them against a temporary test database, so your real data isn't affected.
 
 ## Cloud deployment (Azure)
 
