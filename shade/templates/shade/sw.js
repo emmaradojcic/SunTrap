@@ -89,6 +89,17 @@ self.addEventListener("fetch", (event) => {
   // Anything else isn't touched, so the browser fetches it as normal.
 });
 
+// Tapping a sun reminder brings Sun Trap to the front (or opens it if it was closed)
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const open = windows.find((w) => "focus" in w);
+      return open ? open.focus() : self.clients.openWindow("/");
+    })
+  );
+});
+
 async function cacheFirst(request) {
   const cached = await caches.match(request);
   if (cached) return cached;

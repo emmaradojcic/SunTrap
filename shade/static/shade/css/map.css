@@ -470,6 +470,8 @@ body {
   border-bottom: 1px solid var(--limestone-edge);
 }
 .saved-list .danger { color: var(--error); font-size: 0.85rem; }
+.reminders-note { margin-top: 6px; font-size: 0.8rem; }
+.reminders-note:empty { display: none; }
 
 @media (prefers-color-scheme: dark) {
   .stroll-save .form-control { background: #111820; color: var(--granite); border-color: var(--limestone-edge); }
@@ -580,6 +582,24 @@ body {
 .popup-times-sky { color: #5b6872; white-space: nowrap; }
 .leaflet-popup-content .popup-by { margin: 6px 0 0; font-size: 0.8rem; color: #5b6872; }
 .popup-actions { display: flex; gap: 12px; margin-top: 8px; }
+/* "Remind me when it's sunny" in a spot's popup */
+.popup-remind {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 2px solid var(--sun);
+  border-radius: 999px;
+  background: transparent;
+  color: #2f3b44;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.popup-remind:hover, .popup-remind:focus-visible { background: #fff4cc; }
+.popup-remind[aria-pressed="true"] { background: var(--sun); color: #2b2100; }
+
 .popup-actions button {
   border: 0;
   background: none;
