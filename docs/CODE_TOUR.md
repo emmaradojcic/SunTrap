@@ -139,6 +139,17 @@ Shadows say where the sun *could* reach; the weather says whether clouds let it 
 
 Tests: `WeatherTests` in `shade/tests.py` (Open-Meteo is replaced with `mock.patch`, so they never need the internet).
 
+## A spot's sun times ("when is it sunny here today?")
+
+| Part | File | Where | What it does |
+|---|---|---|---|
+| Sunny windows | `shade/services.py` | `spot_sun_windows` | Runs the map's own check (`spots_in_sun`, for one spot) every 10 minutes from sunrise to sunset and joins sunny checks in a row into windows like 13:10–15:40. Cached for a day; the cache key includes the spot's position, so moving a spot works it out again. A summer day takes about 0.6 s the first time. |
+| Cloud for each window | `shade/weather.py` | `weather_for_windows` | Average cloud cover over the window (weighted by how much of each hour it covers) and the forecast minutes of sunshine. |
+| Endpoint | `shade/views.py` | `SpotViewSet.sun_times` → `/api/spots/{id}/sun-times/?date=` | Windows, total sunny minutes, and whether a forecast was available. |
+| Popup | `map.js` | `loadSunTimes`, `sunTimesHtml` | When a spot's popup opens, fetches its times for the chosen day and shows "Sun today: 13:10–15:40 ☀️ Clear skies". Answers are kept in the browser per spot, day and position. |
+
+Tests: `SunTimesTests` in `shade/tests.py`.
+
 ## Production setup
 
 | What | File | Where | What it does |

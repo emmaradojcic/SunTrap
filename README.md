@@ -116,7 +116,7 @@ All configuration comes from `.env`. See [`.env.example`](.env.example). No secr
 docker compose exec web python manage.py test shade
 ```
 
-84 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page, and the weather forecast (with Open-Meteo faked, so the tests never need the internet). Django runs them against a temporary test database, so your real data isn't affected.
+92 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page, the weather forecast and each spot's sun times (with Open-Meteo faked, so the tests never need the internet). Django runs them against a temporary test database, so your real data isn't affected.
 
 ## Cloud deployment (Azure)
 
@@ -354,6 +354,7 @@ Most endpoints take `?at=2027-06-21T15:00` (Dublin time, defaults to now) and `?
 | GET | `/api/spots/sunny/` | Anyone | Every spot in view with `in_sun`, plus a summary count |
 | GET | `/api/spots/nearest-sunny/` | Anyone | Closest sunny spots to `lat`, `lon` (`radius`, `limit`) |
 | GET | `/api/spots/within-walk/` | Anyone | The area you can walk to from `lat`, `lon` in `minutes` (1-15), and the spots in it, sunny or not |
+| GET | `/api/spots/{id}/sun-times/` | Anyone | When a spot is in direct sun on a day (`?date=`), with the cloud forecast for each sunny window |
 | POST | `/api/routes/` | Anyone | Walking directions. Body: `{"waypoints": <GeoJSON MultiPoint, 2-10 points>, "mode": "quickest" or "sunniest"}` |
 | POST | `/api/strolls/check/` | Anyone | How much of a given LineString is sunny |
 | GET / POST | `/api/strolls/` | Logged in | Your saved strolls, or save one |

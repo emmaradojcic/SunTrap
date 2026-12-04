@@ -911,3 +911,86 @@ class WeatherTests(TestCase):
             [weather.sky_label(c) for c in (0, 19, 20, 49, 50, 84, 85, 100)],
             ["Clear skies"] * 2 + ["Partly cloudy"] * 2 + ["Mostly cloudy"] * 2 + ["Overcast"] * 2,
         )
+
+
+# ---------------------------------------------------------------------------
+# A spot's sun times for the day
+# ---------------------------------------------------------------------------
+
+def windows_cover(windows, hhmm):
+    return any(w["start"] <= hhmm < w["end"] for w in windows)
+
+
+class SunTimesTests(TestCase):
+    """/api/spots/{id}/sun-times/ : when a spot is in direct sun across a day."""
+
+    MIDSUMMER = datetime(2027, 6, 21).date()
+
+    def setUp(self):
+        cache.clear()
+        # The same 30m building as SpotsInSunTests: at 3pm in June it shades the
+        # spot north-east of it. In the early morning the sun is in the north-east,
+        # so that spot gets sun then.
+        Building.objects.create(footprint=square(0, 0, 20, 20), height_m=30)
+        self.open_spot = make_spot("Out in the open", -600, 0)   # further than any shadow reaches (400m)
+        self.behind = make_spot("North-east of building", 25, 25)
+
+    def test_open_spot_is_sunny_all_day(self):
+        windows = services.spot_sun_windows(self.open_spot, self.MIDSUMMER)
+        self.assertEqual(len(windows), 1)
+        # It starts at the first 10-minute check with the sun more than 1° up (the
+        # map's rule for "the sun is up"), a little after sunrise at 04:57
+        first = next(t for t in range(4 * 60 + 50, 7 * 60, 10)
+                     if sun_position(datetime(2027, 6, 21, t // 60, t % 60)).is_up)
+        self.assertEqual(windows[0]["start"], f"{first // 60:02d}:{first % 60:02d}")
+        self.assertLessEqual(windows[0]["end"], "21:57")    # sunset
+        self.assertGreater(windows[0]["minutes"], 15 * 60)
+
+    def test_spot_behind_building_loses_the_afternoon_sun(self):
+        windows = services.spot_sun_windows(self.behind, self.MIDSUMMER)
+        self.assertTrue(windows_cover(windows, "06:00"))    # morning sun from the north-east
+        self.assertFalse(windows_cover(windows, "15:00"))   # in the building's shadow
+
+    def test_second_ask_comes_from_the_cache(self):
+        services.spot_sun_windows(self.behind, self.MIDSUMMER)
+        with self.assertNumQueries(0):
+            services.spot_sun_windows(self.behind, self.MIDSUMMER)
+
+    def test_moving_the_spot_works_it_out_again(self):
+        services.spot_sun_windows(self.behind, self.MIDSUMMER)
+        self.behind.location = Point(*at(-60, -60), srid=4326)   # out into the open
+        self.behind.save()
+        self.assertEqual(len(services.spot_sun_windows(self.behind, self.MIDSUMMER)), 1)
+
+    def test_window_weather_is_weighted_by_time(self):
+        # 11:30-13:00 is half an hour of an overcast 11:00 and a whole clear 12:00
+        hours = [
+            {"hour": 11, "cloud_cover": 100, "sunshine_minutes": 0, "sky": "Overcast"},
+            {"hour": 12, "cloud_cover": 0, "sunshine_minutes": 60, "sky": "Clear skies"},
+        ]
+        with mock.patch("shade.weather.day_forecast", return_value={"available": True, "message": None, "hours": hours}):
+            windows, available, _ = weather.weather_for_windows(
+                [{"start": "11:30", "end": "13:00", "minutes": 90}], self.MIDSUMMER)
+        self.assertTrue(available)
+        self.assertEqual(windows[0]["weather"], {"cloud_cover": 33, "sky": "Partly cloudy", "sunshine_minutes": 60})
+
+    @mock.patch("shade.weather.requests.get")
+    def test_endpoint(self, get):
+        response = APIClient().get(f"/api/spots/{self.open_spot.pk}/sun-times/", {"date": "2027-06-21"})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["name"], "Out in the open")
+        self.assertEqual(data["step_minutes"], 10)
+        self.assertEqual(data["sunny_minutes"], data["windows"][0]["minutes"])
+        # No forecast this far ahead: the times still come back, without weather
+        self.assertFalse(data["weather_available"])
+        self.assertIsNone(data["windows"][0]["weather"])
+        get.assert_not_called()
+
+    def test_unknown_spot_is_a_404(self):
+        self.assertEqual(APIClient().get("/api/spots/999999/sun-times/").status_code, 404)
+
+    def test_bad_date_is_a_400(self):
+        response = APIClient().get(f"/api/spots/{self.open_spot.pk}/sun-times/", {"date": "soon"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("date", response.json())
