@@ -808,3 +808,17 @@ class InstallableAppTests(TestCase):
         page = self.client.get("/").content.decode()
         self.assertIn('rel="manifest" href="/manifest.webmanifest"', page)
         self.assertIn('name="theme-color"', page)
+
+    def test_service_worker_is_served_from_the_top_of_the_site(self):
+        response = self.client.get("/sw.js")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/javascript")
+        self.assertIn("no-cache", response["Cache-Control"])  # so browsers notice new versions
+        script = response.content.decode()
+        self.assertIn('const OFFLINE_URL = "/offline/"', script)
+        self.assertIn("/static/shade/js/map", script)  # the page's own files are pre-cached
+
+    def test_offline_page(self):
+        response = self.client.get("/offline/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "You're offline")
