@@ -570,6 +570,14 @@ body {
 .leaflet-popup-content .popup-sun.is-sunny { color: var(--sun-deep); }
 .leaflet-popup-content .popup-sun.is-shaded { color: var(--mist-deep); }
 .leaflet-popup-content .popup-desc { margin: 6px 0 0; }
+/* A spot's sun times for the day */
+.popup-times { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid #dcdfd7; }
+.leaflet-popup-content .popup-times-title { margin: 0; font-weight: 700; font-size: 0.85rem; }
+.leaflet-popup-content .popup-times-note { margin: 2px 0 0; font-size: 0.85rem; color: #5b6872; }
+.popup-times-list { list-style: none; margin: 2px 0 0; padding: 0; font-size: 0.85rem; }
+.popup-times-list li { display: flex; justify-content: space-between; gap: 12px; }
+.popup-times-range { font-variant-numeric: tabular-nums; font-weight: 700; }
+.popup-times-sky { color: #5b6872; white-space: nowrap; }
 .leaflet-popup-content .popup-by { margin: 6px 0 0; font-size: 0.8rem; color: #5b6872; }
 .popup-actions { display: flex; gap: 12px; margin-top: 8px; }
 .popup-actions button {

@@ -8,6 +8,7 @@
  *   /api/spots/sunny/          spots in the current view, each in sun or shade
  *   /api/spots/nearest-sunny/  closest sunny spots to a tapped point
  *   /api/spots/within-walk/    the area you can walk to in a few minutes, and its spots
+ *   /api/spots/{id}/sun-times/ when a spot is in the sun on the chosen day (in its popup)
  *   /api/spots/                add, edit and delete your own spots
  *   /api/routes/               walking directions along real streets, quickest or sunniest (POST)
  *   /api/strolls/check/        how much of a saved route is in the sun
@@ -226,7 +227,9 @@
     }
   }
 
-  function popupHtml(feature) {
+  const LOADING_TIMES = `<div class="popup-times"><p class="popup-times-note">Working out the sun times…</p></div>`;
+
+  function popupHtml(feature, timesHtml = LOADING_TIMES) {
     const p = feature.properties;
     const sunText = p.in_sun ? "In the sun" : "In the shade";
     let html =
@@ -236,6 +239,7 @@
     if (p.description && p.description !== "Imported from OpenStreetMap") {
       html += `<p class="popup-desc">${escapeHtml(p.description)}</p>`;
     }
+    html += timesHtml;
     html += `<p class="popup-by">${p.created_by ? `Added by ${escapeHtml(p.created_by)}` : "From OpenStreetMap"}</p>`;
     if (canEdit(p)) {
       html +=
@@ -656,7 +660,14 @@
   map.on("popupopen", (e) => {
     // While placing a spot or drawing a route, clicks are for the map, not for popups.
     if (state.drawing || state.placing) { map.closePopup(); return; }
-    const node = e.popup.getElement();
+    wirePopup(e.popup.getElement());
+    const marker = e.popup._source;   // the spot marker this popup belongs to
+    if (marker && marker.feature && state.markers.get(marker.feature.id) === marker) {
+      loadSunTimes(e.popup, marker.feature);
+    }
+  });
+
+  function wirePopup(node) {
     node.querySelectorAll("[data-action]").forEach((button) => {
       const marker = state.markers.get(Number(button.dataset.id));
       if (!marker) return;
@@ -666,7 +677,52 @@
         else deleteSpot(marker.feature);
       });
     });
-  });
+  }
+
+  // ---------- A spot's sun times (in its popup) ----------
+
+  // Answers are kept per spot, day and position, so reopening a popup is instant
+  // and moving a spot fetches fresh times.
+  const sunTimesCache = new Map();
+  const SKY_ICONS = { "Clear skies": "☀️", "Partly cloudy": "⛅", "Mostly cloudy": "🌥️", "Overcast": "☁️" };
+
+  async function loadSunTimes(popup, feature) {
+    const [lon, lat] = feature.geometry.coordinates;
+    const key = `${feature.id}|${state.date}|${lon},${lat}`;
+    let html;
+    try {
+      if (!sunTimesCache.has(key)) {
+        sunTimesCache.set(key, await getJSON(`/api/spots/${feature.id}/sun-times/?date=${state.date}`));
+      }
+      html = sunTimesHtml(sunTimesCache.get(key));
+    } catch (err) {
+      html = `<div class="popup-times"><p class="popup-times-note">Couldn't work out the sun times.</p></div>`;
+    }
+    if (!popup.isOpen()) return;   // closed while we waited
+    popup.setContent(popupHtml(feature, html));
+    wirePopup(popup.getElement());   // new content, so the Edit/Delete buttons need wiring again
+  }
+
+  function sunTimesHtml(data) {
+    const title = data.date === todayISO()
+      ? "Sun today"
+      : `Sun on ${new Date(`${data.date}T12:00`).toLocaleDateString("en-IE", { day: "numeric", month: "short" })}`;
+    let html = `<div class="popup-times"><p class="popup-times-title">${title}</p>`;
+    if (!data.windows.length) {
+      html += `<p class="popup-times-note">No direct sun on this day.</p>`;
+    } else {
+      html += `<ul class="popup-times-list">`;
+      for (const w of data.windows) {
+        const sky = w.weather
+          ? `<span class="popup-times-sky"><span aria-hidden="true">${SKY_ICONS[w.weather.sky] || ""}</span> ${w.weather.sky}</span>`
+          : "";
+        html += `<li><span class="popup-times-range">${w.start}–${w.end}</span>${sky}</li>`;
+      }
+      html += `</ul>`;
+      if (!data.weather_available) html += `<p class="popup-times-note">No cloud forecast for this day yet.</p>`;
+    }
+    return html + `</div>`;
+  }
 
   // ---------- Accounts ----------
 
