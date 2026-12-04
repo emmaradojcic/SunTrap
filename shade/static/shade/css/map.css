@@ -240,6 +240,9 @@ body {
   border-top: 1px solid var(--limestone-edge);
 }
 
+.locate-btn { margin-bottom: 8px; }
+.locate-btn[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+
 .hint {
   margin: 0;
   font-size: 0.9rem;

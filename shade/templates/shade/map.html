@@ -115,7 +115,9 @@
     </section>
 
     <section class="nearby" aria-label="Sunshine near your pin">
-      <p class="hint" id="nearby-hint">Tap the map to find the nearest sunshine.</p>
+      <!-- Uses the phone's location (see "Sun near me" in map.js); hidden if the browser can't -->
+      <button id="locate" class="btn btn-sm btn-sun locate-btn" type="button">Sun near me</button>
+      <p class="hint" id="nearby-hint">Tap the map, or use Sun near me, to find the nearest sunshine.</p>
       <ol class="nearby-list" id="nearby-list"></ol>
       <div class="walk-row" id="walk-row" hidden>
         <label for="walk-minutes">Walking area</label>

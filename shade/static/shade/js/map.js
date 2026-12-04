@@ -39,6 +39,8 @@
     lastSpots: null,
     markers: new Map(),
     pin: null,
+    pinIsYou: false,     // true when the pin came from "Sun near me" (the phone's location)
+    pinAccuracy: 0,      // how sure the phone is of that location, in metres
     playing: false,
     user: { authenticated: false, username: null, is_staff: false },
     placing: null,       // function to call with the clicked location while placing a spot
@@ -397,8 +399,19 @@
   function showNearby(features) {
     pinLayer.clearLayers();
     const here = state.pin;
-    L.circleMarker(here, { radius: 9, weight: 3, color: "#2e3a66", fillColor: "#fff", fillOpacity: 1 })
-      .addTo(pinLayer);
+    if (state.pinIsYou) {
+      // A blue "you are here" dot, with a faint circle showing how accurate the GPS fix is
+      if (state.pinAccuracy > 15) {
+        L.circle(here, { radius: state.pinAccuracy, weight: 1, color: "#1a73e8", fillOpacity: 0.08, interactive: false })
+          .addTo(pinLayer);
+      }
+      L.circleMarker(here, { radius: 8, weight: 3, color: "#fff", fillColor: "#1a73e8", fillOpacity: 1 })
+        .bindTooltip("You are here")
+        .addTo(pinLayer);
+    } else {
+      L.circleMarker(here, { radius: 9, weight: 3, color: "#2e3a66", fillColor: "#fff", fillOpacity: 1 })
+        .addTo(pinLayer);
+    }
 
     const list = $("nearby-list");
     list.replaceChildren();
@@ -409,7 +422,7 @@
       $("nearby-hint").textContent = `No sunny spots within ${NEARBY_RADIUS_M}m at ${hhmm(state.minutes)}.`;
       return;
     }
-    $("nearby-hint").textContent = "Nearest sunshine to your pin:";
+    $("nearby-hint").textContent = state.pinIsYou ? "Nearest sunshine to you:" : "Nearest sunshine to your pin:";
 
     for (const f of features) {
       const [lon, lat] = f.geometry.coordinates;
@@ -435,13 +448,67 @@
 
   function clearPin() {
     state.pin = null;
+    state.pinIsYou = false;
     pinLayer.clearLayers();
     $("nearby-list").replaceChildren();
-    $("nearby-hint").textContent = "Tap the map to find the nearest sunshine.";
+    $("nearby-hint").textContent = "Tap the map, or use Sun near me, to find the nearest sunshine.";
     $("clear-pin").hidden = true;
     $("walk-row").hidden = true;
     clearWalkArea();
   }
+
+  // ---------- Sun near me: the pin goes where the phone is ----------
+
+  // Browsers only share the location on HTTPS pages (and localhost), and always ask first.
+  const locateBtn = $("locate");
+  if (!("geolocation" in navigator)) locateBtn.hidden = true;
+
+  function locateMe() {
+    showError(null);
+    locateBtn.setAttribute("aria-busy", "true");
+    locateBtn.textContent = "Finding you…";
+    navigator.geolocation.getCurrentPosition(foundMe, notFound, {
+      enableHighAccuracy: true,   // use GPS, not just Wi-Fi, when the phone has it
+      timeout: 15000,             // give up after 15 seconds
+      maximumAge: 60000,          // a fix from the last minute is fine
+    });
+  }
+
+  function doneLocating() {
+    locateBtn.removeAttribute("aria-busy");
+    locateBtn.textContent = "Sun near me";
+  }
+
+  function foundMe(position) {
+    doneLocating();
+    const here = L.latLng(position.coords.latitude, position.coords.longitude);
+    if (!DATA_AREA.contains(here)) {
+      const km = (map.distance(here, DATA_AREA.getCenter()) / 1000).toFixed(1);
+      showError(`You're ${km} km from Dublin city centre. Sun Trap only covers the city centre, so tap the map to pick a spot there instead.`);
+      return;
+    }
+    state.pin = here;
+    state.pinIsYou = true;
+    state.pinAccuracy = position.coords.accuracy;
+    if (reducedMotion) map.setView(here, 17);
+    else map.flyTo(here, 17, { duration: 0.8 });
+    // "Near me" means right now: jump the clock to now. Redrawing the map for the new
+    // time also finds the nearest sunshine, because there's a pin.
+    state.minutes = roundTo(nowMinutes(), 5);
+    setDate(todayISO());
+  }
+
+  function notFound(error) {
+    doneLocating();
+    const reasons = {
+      1: "Location is blocked for Sun Trap. Allow it in your browser's site settings, or tap the map instead.",
+      2: "Your location isn't available right now. Tap the map instead.",
+      3: "Finding your location took too long. Try again, or tap the map instead.",
+    };
+    showError(reasons[error.code] || "Couldn't find your location. Tap the map instead.");
+  }
+
+  locateBtn.addEventListener("click", locateMe);
 
   // ---------- Events ----------
 
@@ -504,6 +571,7 @@
     }
     if (Date.now() - (state.spotClickedAt || 0) < 100) return;   // that click opened a spot's popup
     state.pin = e.latlng;
+    state.pinIsYou = false;
     findNearby();
   });
 
