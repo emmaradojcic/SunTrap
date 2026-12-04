@@ -169,6 +169,33 @@ class WeatherSerializer(serializers.Serializer):
     source = serializers.CharField(help_text="Where the forecast comes from.")
 
 
+
+# ---------- A spot's sun times ----------
+
+class WindowWeatherSerializer(serializers.Serializer):
+    cloud_cover = serializers.IntegerField(help_text="Average cloud cover during the window, 0 to 100%.")
+    sky = serializers.CharField(help_text="Clear skies, Partly cloudy, Mostly cloudy or Overcast.")
+    sunshine_minutes = serializers.IntegerField(help_text="Minutes of sunshine forecast during the window.")
+
+
+class SunWindowSerializer(serializers.Serializer):
+    start = serializers.CharField(help_text="When the spot comes into the sun, HH:MM Dublin time.")
+    end = serializers.CharField(help_text="When it goes into shade (or the sun sets), HH:MM.")
+    minutes = serializers.IntegerField()
+    weather = WindowWeatherSerializer(allow_null=True, help_text="The forecast for the window, or null if there's none.")
+
+
+class SpotSunTimesSerializer(serializers.Serializer):
+    spot = serializers.IntegerField(help_text="The spot's id.")
+    name = serializers.CharField()
+    date = serializers.DateField()
+    step_minutes = serializers.IntegerField(help_text="How often the spot is checked. Times are accurate to about this.")
+    windows = SunWindowSerializer(many=True, help_text="When the spot is in direct sun, earliest first. Empty if never.")
+    sunny_minutes = serializers.IntegerField(help_text="All the windows added up.")
+    weather_available = serializers.BooleanField()
+    weather_message = serializers.CharField(allow_null=True, help_text="Why there's no forecast, or null.")
+
+
 # ---------- Accounts ----------
 
 class UserInfoSerializer(serializers.Serializer):

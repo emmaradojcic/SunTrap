@@ -9,6 +9,7 @@ Endpoints (all under /api/):
     spots/sunny/              every spot flagged in sun or in shade
     spots/nearest-sunny/      closest sunny spots to a point
     spots/within-walk/        the area you can walk to in a few minutes, and the spots in it
+    spots/{id}/sun-times/     when a spot is in the sun on a day, with the cloud forecast
     strolls/                  your saved strolls: list, create, read, update, delete
     strolls/{id}/sunshine/    how much of a saved stroll is sunny
     strolls/check/            how much of a route is sunny, without saving it (POST)
@@ -43,6 +44,7 @@ from .schema import (
     ShadowCollectionSerializer,
     SunDaySerializer,
     SunnySpotCollectionSerializer,
+    SpotSunTimesSerializer,
     SunshineSerializer,
     WalkAreaCollectionSerializer,
     WeatherSerializer,
@@ -50,6 +52,7 @@ from .schema import (
 from .serializers import (
     AreaQuerySerializer,
     AtQuerySerializer,
+    DayQuerySerializer,
     NearestSpotSerializer,
     NearestSunnyQuerySerializer,
     RouteRequestSerializer,
@@ -219,6 +222,27 @@ class SpotViewSet(viewsets.ModelViewSet):
             "area": json.loads(area.geojson),
             "minutes": q["minutes"],
             "walk_m": q["minutes"] * services.WALKING_SPEED_M_PER_MIN,
+        })
+
+    @extend_schema(parameters=[DayQuerySerializer],
+                   responses={200: SpotSunTimesSerializer, 400: BAD_INPUT},
+                   summary="When a spot is in the sun on a day, with the cloud forecast")
+    @action(detail=True, methods=["get"], url_path="sun-times")
+    def sun_times(self, request, pk=None):
+        q = validated_query(request, DayQuerySerializer)
+        day = q.get("date") or services.to_dublin_time().date()
+        spot = self.get_object()
+        windows = services.spot_sun_windows(spot, day)
+        windows, weather_available, weather_message = weather.weather_for_windows(windows, day)
+        return Response({
+            "spot": spot.pk,
+            "name": spot.name,
+            "date": day.isoformat(),
+            "step_minutes": services.SUN_WINDOW_STEP_MIN,
+            "windows": windows,
+            "sunny_minutes": sum(w["minutes"] for w in windows),
+            "weather_available": weather_available,
+            "weather_message": weather_message,
         })
 
 

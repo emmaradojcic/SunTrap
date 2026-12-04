@@ -248,6 +248,12 @@ class AtQuerySerializer(serializers.Serializer):
     )
 
 
+class DayQuerySerializer(serializers.Serializer):
+    """?date= : a whole day (for things worked out across the day, like a spot's sun times)."""
+
+    date = serializers.DateField(required=False, help_text="A day, e.g. 2027-06-21. Defaults to today in Dublin.")
+
+
 class AreaQuerySerializer(AtQuerySerializer):
     """?at= and ?bbox= : a moment and a map area."""
 

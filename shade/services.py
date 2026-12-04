@@ -32,7 +32,7 @@ import json
 import math
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from astral import Observer
@@ -47,6 +47,7 @@ from django.contrib.gis.db.models.functions import (
     Translate,
 )
 from django.contrib.gis.geos import LineString, Point, Polygon
+from django.core.cache import cache
 from django.contrib.gis.measure import D
 from django.db import connection, transaction
 from django.db.models import Exists, F, Max, OuterRef, Value
@@ -268,6 +269,69 @@ def spots_in_sun(sun, bbox=DEFAULT_BBOX):
         .exclude(footprint_itm__contains=OuterRef("location_itm"))
     )
     return spots.annotate(in_sun=~Exists(shading_buildings))
+
+
+# Sun times: how often to check a spot between sunrise and sunset. Windows are accurate
+# to about this many minutes.
+SUN_WINDOW_STEP_MIN = 10
+SUN_WINDOW_CACHE_SECONDS = 24 * 60 * 60   # buildings don't move, so a day's answer keeps
+
+
+def _minutes(when):
+    return when.hour * 60 + when.minute
+
+
+def _hhmm(minutes):
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def spot_sun_windows(spot, day, step_minutes=SUN_WINDOW_STEP_MIN):
+    """
+    When a spot is in the sun on a given day, as a list of windows:
+        [{"start": "13:10", "end": "15:40", "minutes": 150}, ...]
+
+    It runs the same check as the map (spots_in_sun, for just this spot) every
+    step_minutes from sunrise to sunset, and joins sunny checks that follow each other
+    into one window. A window ends one step after its last sunny check (or at sunset).
+
+    The answer is cached for a day. The cache key includes the spot's position, so
+    moving a spot works it out again.
+    """
+    lon, lat = spot.location.x, spot.location.y
+    key = f"sun-windows:{spot.pk}:{day.isoformat()}:{lon:.6f},{lat:.6f}:{step_minutes}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+
+    times = sun_times(day)
+    sunrise = _minutes(datetime.fromisoformat(times["sunrise"]))
+    sunset = _minutes(datetime.fromisoformat(times["sunset"]))
+    first = sunrise + (-sunrise) % step_minutes          # first check on the step grid after sunrise
+    midnight = datetime(day.year, day.month, day.day, tzinfo=DUBLIN_TZ)
+    bbox = bbox_around(lon, lat, 25)
+
+    sunny_checks = []
+    for minute in range(first, sunset + 1, step_minutes):
+        sun = sun_position(midnight + timedelta(minutes=minute))
+        if not sun.is_up:
+            continue
+        in_sun = spots_in_sun(sun, bbox).filter(pk=spot.pk).values_list("in_sun", flat=True).first()
+        if in_sun:
+            sunny_checks.append(minute)
+
+    windows = []
+    for minute in sunny_checks:
+        if windows and minute - windows[-1]["last"] == step_minutes:
+            windows[-1]["last"] = minute                  # carries on from the previous check
+        else:
+            windows.append({"first": minute, "last": minute})
+    result = []
+    for w in windows:
+        end = min(w["last"] + step_minutes, sunset)
+        result.append({"start": _hhmm(w["first"]), "end": _hhmm(end), "minutes": end - w["first"]})
+
+    cache.set(key, result, SUN_WINDOW_CACHE_SECONDS)
+    return result
 
 
 def nearest_sunny_spots(sun, lon, lat, radius_m=800, limit=5):

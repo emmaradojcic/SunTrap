@@ -108,3 +108,42 @@ def weather_at(when=None):
         "this_hour": this_hour,
         "source": "Open-Meteo.com",
     }
+
+
+def _to_minutes(hhmm):
+    hours, minutes = hhmm.split(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def weather_for_windows(windows, day):
+    """
+    Adds the forecast to each sunny window from services.spot_sun_windows:
+        "weather": {"cloud_cover": 20, "sky": "Partly cloudy", "sunshine_minutes": 110}
+    Cloud cover is the average over the window's hours (weighted by how much of each
+    hour the window covers); sunshine_minutes is Open-Meteo's sunshine for those parts
+    of the hours. "weather" is None when there's no forecast for the day.
+    Returns (windows, forecast_available, message).
+    """
+    forecast = day_forecast(day)
+    if not forecast["available"]:
+        return [{**w, "weather": None} for w in windows], False, forecast["message"]
+
+    by_hour = {h["hour"]: h for h in forecast["hours"]}
+    result = []
+    for w in windows:
+        start, end = _to_minutes(w["start"]), _to_minutes(w["end"])
+        covered = cloud = sunshine = 0
+        for hour in range(start // 60, (end - 1) // 60 + 1):
+            h = by_hour.get(hour)
+            overlap = min(end, hour * 60 + 60) - max(start, hour * 60)   # minutes of this hour in the window
+            if not h or overlap <= 0:
+                continue
+            covered += overlap
+            cloud += h["cloud_cover"] * overlap
+            sunshine += h["sunshine_minutes"] * overlap / 60
+        weather = None
+        if covered:
+            average = cloud / covered
+            weather = {"cloud_cover": round(average), "sky": sky_label(average), "sunshine_minutes": round(sunshine)}
+        result.append({**w, "weather": weather})
+    return result, True, None
