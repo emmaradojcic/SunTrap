@@ -1,0 +1,47 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offline · Sun Trap</title>
+  <meta name="theme-color" content="#2e3a66">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'shade/icons/favicon-32.png' %}">
+  <!-- Shown by the service worker when there's no connection. Everything it needs is in
+       this file or already cached, so the styles are written here rather than linked. -->
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: system-ui, sans-serif; text-align: center;
+      background: #f3f4f0; color: #2f3b44;
+    }
+    main { max-width: 22rem; padding: 2rem 1.5rem; }
+    img { width: 96px; height: 96px; border-radius: 22px; }
+    h1 { font-size: 1.6rem; margin: 1.25rem 0 .5rem; }
+    p { line-height: 1.5; color: #5b6872; }
+    button {
+      margin-top: 1rem; padding: .7rem 1.4rem; border: 0; border-radius: 999px;
+      font: inherit; font-weight: 700; cursor: pointer;
+      background: #f2b705; color: #2f3b44;
+    }
+    button:focus-visible { outline: 3px solid #2e3a66; outline-offset: 3px; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #1c232d; color: #e7ebee; }
+      p { color: #a9b4bd; }
+      button:focus-visible { outline-color: #ffe08a; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="{% static 'shade/icons/icon-192.png' %}" alt="">
+    <h1>You're offline</h1>
+    <p>Sun Trap works out the sun and shadows live, so it needs a connection. It'll open again as soon as you're back online.</p>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </main>
+  <script>
+    // Reload by itself when the connection comes back
+    window.addEventListener("online", () => location.reload());
+  </script>
+</body>
+</html>

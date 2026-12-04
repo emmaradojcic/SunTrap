@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.urls import include, path
+from django.views.decorators.cache import cache_control
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.generic import TemplateView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
@@ -15,6 +16,17 @@ urlpatterns = [
         TemplateView.as_view(template_name="shade/manifest.webmanifest", content_type="application/manifest+json"),
         name="manifest",
     ),
+    # The service worker. It has to be at the top of the site (not under /static/) to look
+    # after every page. no-cache makes browsers check for a new version on every visit.
+    path(
+        "sw.js",
+        cache_control(no_cache=True)(
+            TemplateView.as_view(template_name="shade/sw.js", content_type="text/javascript")
+        ),
+        name="service-worker",
+    ),
+    # What the service worker shows when there's no connection
+    path("offline/", TemplateView.as_view(template_name="shade/offline.html"), name="offline"),
     path("admin/", admin.site.urls),
     # API documentation (OpenAPI schema + interactive Swagger page)
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
