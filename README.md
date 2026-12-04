@@ -2,9 +2,9 @@
 
 **Find the sunny spots in Dublin city centre, at any time of day.**
 
-Sun Trap is a location-based web app that works out which beer gardens, café terraces, parks and benches are in the sun. It projects a shadow from every building in the city centre for any date and time, then checks which outdoor spots those shadows cover. You can scrub through the day and watch the shadows move, find the nearest sunshine to where you are, and plan a walk that sticks to the sunny side of the street.
+Sun Trap is a location-based web app that works out which beer gardens, café terraces, parks and benches are in the sun. It projects a shadow from every building in the city centre for any date and time, then checks which outdoor spots those shadows cover. You can scrub through the day and watch the shadows move, find the nearest sunshine to where you are, and plan a walk that sticks to the sunny side of the street. It checks the cloud forecast too, tells you when each spot will be sunny today, and can remind you before it is. It installs on a phone as an app.
 
-Built for the Advanced Web Mapping module (CA1), TU Dublin.
+Built for the Advanced Web Mapping module, TU Dublin: CA1 (the map, shadows, routing and accounts) and CA2 (the installable app, location, weather, sun times and reminders, the cloud deployment, and a cleaned-up API and ORM).
 
 **Live site:** https://suntrap-emma.spaincentral.cloudapp.azure.com (API documentation at [`/api/docs/`](https://suntrap-emma.spaincentral.cloudapp.azure.com/api/docs/))
 
@@ -34,6 +34,8 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 
 ## Features
 
+### The map (CA1)
+
 - **Live shadow map.** Every building in the area casts a shadow for the chosen date and time, calculated in PostGIS from the sun's real position.
 - **Daylight time slider.** The slider's track is painted with that day's night, dawn, noon and dusk. Drag it, or press **Play the day** to sweep the shadows across the city from sunrise to sunset.
 - **Sun or shade for every spot.** About 400 beer gardens, café terraces, parks and benches are shown yellow (in the sun) or grey (in the shade), and the panel counts how many are sunny.
@@ -43,7 +45,18 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 - **Add, edit, move and delete spots** from the map. You can only change spots you added, and admins can change any spot.
 - **Save strolls** to your account, reopen them later at any time of day, and delete them.
 - **Interactive API documentation** (Swagger) at `/api/docs/`.
-- **Responsive.** On a phone the map sits on top with the controls underneath. Keyboard focus is visible and reduced-motion settings are respected.
+- **Responsive.** On a phone the map sits on top with the controls underneath (or a slim sidebar when the phone is on its side). Keyboard focus is visible and reduced-motion settings are respected.
+
+### Added in CA2
+
+- **Installable app (PWA).** A web app manifest, app icons and a service worker. Chrome, Edge and Android show an **Install app** link; iPhones get the Add to Home Screen steps. Without a connection it shows a friendly offline page.
+- **Sun near me.** Uses the phone's location to drop the pin where you're standing, sets the time to now, and lists the nearest sunny spots.
+- **Walking area.** "Where can I get to in 5, 10 or 15 minutes?" pgRouting finds every street you can reach and PostGIS turns them into an area, with a count of the sunny spots inside.
+- **Weather-aware sunshine.** The hourly cloud forecast from Open-Meteo: a line such as "Overcast (100% cloud), so little direct sun this hour", a strip of hourly cloud under the time slider, and "if the clouds part" on the spot count.
+- **Sun times for every spot.** A spot's popup lists when it's in direct sun that day, e.g. "10:10–14:00, Mostly cloudy", worked out from the shadows every 10 minutes and joined with the forecast.
+- **Sun reminders.** **Remind me when it's sunny** on any spot. Sun Trap notifies you 15 minutes before each sunny window, skipping windows the forecast says will get no sunshine.
+- **Cloud deployment.** Live on Azure with HTTPS (Caddy and Let's Encrypt), Gunicorn and PostGIS in Docker.
+- **A consistent, documented API.** The same rules for every endpoint, every input validated, JSON errors, response shapes in Swagger that are checked by the tests, and the spatial queries rewritten with the GeoDjango ORM.
 
 ## Technology stack
 
@@ -52,7 +65,8 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 | Database | PostgreSQL 16, PostGIS 3.5, pgRouting 3.8 (Docker image `pgrouting/pgrouting:16-3.5-3.8`) |
 | Back end | Python 3.12, Django 6.1 with GeoDjango, Django REST Framework, djangorestframework-gis, drf-spectacular (OpenAPI/Swagger) |
 | Sun position | `astral` (solar elevation and azimuth for Dublin) |
-| Front end | Leaflet 1.9.4, Bootstrap 5.3.3, plain JavaScript (`fetch`), OpenStreetMap tiles |
+| Front end | Leaflet 1.9.4, Bootstrap 5.3.3, plain JavaScript (`fetch`, `async`/`await`), OpenStreetMap tiles |
+| Installable app | Progressive Web App: web app manifest, service worker (offline page, cached files, notifications), Geolocation and Notifications APIs |
 | Data | OpenStreetMap via the Overpass API (buildings, outdoor spots, walking network); weather forecast from Open-Meteo |
 | Deployment | Development: Docker Compose with `web` (Django `runserver`), `db` (PostGIS + pgRouting), `pgadmin`, on a custom bridge network `172.28.0.0/16`. Production: Azure Ubuntu VM running `docker-compose.prod.yml` with Caddy (automatic HTTPS), Gunicorn and PostGIS |
 | Admin tools | Django admin (with map widgets), pgAdmin 4 |
@@ -198,13 +212,18 @@ You can also create your own account from the map with **Log in → Create an ac
 3. **Find the nearest sunshine.** Click anywhere on the map. A pin drops, and the panel lists the five closest sunny spots with distances. Click a name to fly to it.
 4. **Plan a sunny stroll.** Click **Plan a stroll**, click where you'll start, then where you're going (add stops if you like), and press **Finish**. Choose **Sunniest** or **Quickest** to compare. Move the time slider to see how the routes change. Log in to **Save stroll**, and reopen it later from **Your strolls**.
 5. **Add a spot.** Log in, click **Add a spot**, click its location on the map, and fill in the form. To change one of your spots later, click it and choose **Edit** (where **Move it** changes its location) or **Delete**.
+6. **See how far you can walk.** After dropping a pin, choose a **Walking area** of 5, 10 or 15 minutes. The dashed area is everywhere you can reach on foot, with a count of its sunny spots.
+7. **Check the clouds.** Under the slider, the strip shows the day's cloud hour by hour (yellow is clear, grey is cloudy), and the line under the sun says what the sky will be like at the chosen time.
+8. **See a spot's sun times.** Click any spot: its popup lists when it's in direct sun on the chosen day, with the forecast for each window.
+9. **Get a reminder.** Logged in, click **Remind me when it's sunny** in a spot's popup and allow notifications. Your spots appear under **Sun reminders** with their next sunny time, and Sun Trap notifies you 15 minutes before, while it's open.
+10. **Use it on your phone.** Open the live site and tap **Install app** (on iPhone: Share, then Add to Home Screen). Tap **Sun near me** to find the nearest sunshine to where you're standing.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Browser
-        UI["Map page<br/>Leaflet + Bootstrap<br/>map.js"]
+        UI["Map page<br/>Leaflet + Bootstrap<br/>JS modules"]
     end
 
     subgraph Docker["Docker network suntrap_net · 172.28.0.0/16"]
@@ -229,17 +248,18 @@ The app follows Django's model-view-template pattern, with the business logic se
 
 | Part | File | Role |
 |---|---|---|
-| Models | `shade/models.py` | `Building`, `Spot`, `Stroll`, `Walkway` |
+| Models | `shade/models.py` | `Building`, `Spot`, `Stroll`, `Walkway`, `SunAlert` |
 | Weather | `shade/weather.py` | Gets Dublin's hourly cloud and sunshine forecast from Open-Meteo and caches it |
-| Spatial logic | `shade/services.py` | Sun position, shadows, sun/shade checks, nearest sunshine, stroll sunshine, routing. Kept out of the views so the same functions can be reused by WebSockets and the mobile app in CA2. |
+| Spatial logic | `shade/services.py` | Sun position, shadows, sun/shade checks, nearest sunshine, walking area, sun times, stroll sunshine, routing. Kept out of the views, so the views stay thin and the tests can call these functions directly. |
 | API views | `shade/views.py`, `shade/auth_views.py` | Parse and validate requests, call `services.py`, return GeoJSON |
 | Validation | `shade/serializers.py` | Field and geometry rules (e.g. spots must be in County Dublin) |
 | Permissions | `shade/permissions.py` | Owners (and admins) only can change things |
 | Template | `shade/templates/shade/map.html` | A single page. All data is loaded from the API, so the front end is decoupled. |
-| Front end | `shade/static/shade/js/map.js`, `css/map.css` | Map, time controls, forms, routing |
+| Front end | `shade/static/shade/js/` (one ES module per feature, `main.js` is the entry), `css/map.css` | Map, time controls, forms, routing |
+| Installable app | `shade/templates/shade/manifest.webmanifest`, `sw.js`, `offline.html`; `shade/static/shade/icons/` | Manifest, service worker (served at `/sw.js` so it covers the whole site) and offline page |
 | Data import | `shade/management/commands/import_osm.py` | Downloads and cleans OpenStreetMap data |
 
-**What happens when you drag the time slider:** `map.js` waits 150ms after the last movement, cancels any older requests that are still loading, and requests `/api/shadows/` and `/api/spots/sunny/` for the visible map area and the new time. `services.py` works out the sun's position with `astral` and runs one SQL query per endpoint in PostGIS. The browser redraws the shadows and recolours the spots.
+**What happens when you drag the time slider:** `refresh.js` waits 150ms after the last movement, cancels any older requests that are still loading, and requests `/api/shadows/` and `/api/spots/sunny/` for the visible map area and the new time. `services.py` works out the sun's position with `astral` and runs one SQL query per endpoint in PostGIS. The browser redraws the shadows and recolours the spots.
 
 ## How the shadows are calculated
 
@@ -253,25 +273,29 @@ Geometries are stored in WGS84 (EPSG:4326) because that's what Leaflet and GeoJS
 
 ## Spatial queries
 
-All of these are in `shade/services.py` unless noted. They use the GiST spatial indexes wherever possible.
+All of these are in `shade/services.py` unless noted, written with the GeoDjango ORM (custom functions for `ST_MakeLine`, `ST_ConvexHull` and `ST_CollectionExtract` are in `shade/geofuncs.py`). The only raw SQL is pgRouting's functions, which Django has no equivalent for. They use the GiST spatial indexes wherever possible.
 
 | # | Feature | Technique |
 |---|---|---|
 | 1 | Shadow projection | `ST_Transform` to EPSG:2157, `ST_Translate`, `ST_Collect`, `ST_ConvexHull` |
 | 2 | Only work on the visible area | `&&` bounding-box test against `ST_MakeEnvelope`, which uses the GiST index |
-| 3 | Is a spot in the sun? | `ST_Intersects` with every shadow, ignoring the spot's own building (`ST_Contains`), because OSM often places a pub as a point inside its building |
+| 3 | Is a spot in the sun? | An `Exists()` subquery: is there a building whose footprint crosses the line from the spot towards the sun (`ST_MakeLine` + `ST_Translate`, `ST_Intersects`, index-assisted) and whose shadow covers the spot? The spot's own building is ignored (`ST_Contains`), because OSM often places a pub as a point inside its building |
 | 4 | Nearest sunny spots | `ST_DWithin` radius search and `ST_Distance` ranking, in metres |
 | 5 | How sunny is a route? | `ST_Union` of the shadows touching the route, `ST_Intersection` with the route, `ST_CollectionExtract` and `ST_Length` |
 | 6 | Snap a click to the street network | K-nearest-neighbour ordering with `<->` (index-assisted), then geography `ST_Distance` |
 | 7 | Quickest and sunniest walking routes | **pgRouting** `pgr_dijkstra`. For the sunniest route each street's cost is its length plus 2× the metres of it in shadow at that moment. |
 | 8 | Building the walking network | OSM ways are cut into junction-to-junction edges (`import_osm.py`), and lengths are computed with `ST_Length(ST_Transform(…, 2157))` |
-| 9 | Spot filtering and validation | `location__intersects` bounding-box filter (`views.py`), and a County Dublin containment check (`serializers.py`) |
+| 9 | Walking area | **pgRouting** `pgr_drivingDistance` finds the streets reachable in the time, then `ST_Buffer` and `ST_Union` turn them into one area; spots inside it are checked for sun |
+| 10 | Leaving out unconnected paths | **pgRouting** `pgr_connectedComponents` marks stretches that aren't joined to the main network (`Walkway.in_main_network`) |
+| 11 | A spot's sun times | Query 3 for one spot every 10 minutes from sunrise to sunset; sunny checks in a row become windows |
+| 12 | Spot filtering and validation | `location__intersects` bounding-box filter (`views.py`), and a County Dublin containment check (`serializers.py`) |
 
 **Performance.** All 3,287 shadows are calculated in under half a second in pgAdmin, and repeat API calls take about 0.1 seconds. Measures that keep it fast:
 
 - **GiST indexes** on every geometry column, created automatically by GeoDjango.
 - **Visible area only:** requests are limited to the area on screen (and the API rejects areas larger than 0.1°).
-- **Shadows calculated once per query:** a `MATERIALIZED` CTE stops PostgreSQL recalculating them for every spot it checks.
+- **Only buildings that can matter:** a building is only checked against a spot if its footprint crosses the spot's line towards the sun, which the spatial index answers straight away, and `Exists()` stops at the first shadow found.
+- **Caching:** the weather forecast is kept for 30 minutes and each spot's sun times for a day, so repeat requests skip the work.
 - **Indexed temporary table for routing:** the sunniest route first writes that moment's shadows into a temporary table with its own GiST index, so pgRouting can cost every street against them quickly.
 
 ## Database schema
@@ -282,6 +306,8 @@ Migrations are in [`shade/migrations/`](shade/migrations/).
 erDiagram
     auth_user ||--o{ shade_spot : "adds"
     auth_user ||--o{ shade_stroll : "saves"
+    auth_user ||--o{ shade_sunalert : "watches"
+    shade_spot ||--o{ shade_sunalert : "is watched in"
 
     shade_building {
         bigint id PK
@@ -306,8 +332,14 @@ erDiagram
         bigint id PK
         varchar name
         linestring path "SRID 4326, GiST index"
-        varchar source "drawn (CA1) or gps (CA2)"
+        varchar source "drawn, or gps (reserved for recorded walks)"
         int created_by_id FK
+        timestamptz created_at
+    }
+    shade_sunalert {
+        bigint id PK
+        int user_id FK
+        bigint spot_id FK "unique together with user_id"
         timestamptz created_at
     }
     shade_walkway {
@@ -332,8 +364,9 @@ erDiagram
 - **All three geometry types are used:** points (spots), lines (strolls and the walking network) and polygons (buildings).
 - **Shadows aren't stored.** They depend on the time, so they're calculated on demand from the buildings. This avoids storing millions of time-specific rows.
 - **`shade_walkway` is in pgRouting's standard edge format** (`id`, `source`, `target`, cost), so no separate topology step is needed.
-- **Two fields exist for CA2:** `Stroll.source` (GPS-recorded walks) and `Spot.created_by` (user features and notifications).
-- **Data volume:** 3,287 buildings and 410 outdoor spots (45 beer gardens, 89 café terraces, 15 parks, 261 benches).
+- **Sun reminders** (`shade_sunalert`) link a user to a spot, one per pair (a unique constraint), and are deleted with either.
+- **`Stroll.source`** is ready for walks recorded with GPS; only drawn strolls are made so far.
+- **Data volume:** 3,287 buildings, 411 outdoor spots (45 beer gardens, 89 café terraces, 15 parks, 262 benches) and 7,324 walkway stretches.
 
 ## API documentation
 
@@ -376,8 +409,9 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 
 ## Security
 
-- **Secrets in `.env`.** All secrets are loaded from `.env`, which is git-ignored. Only `.env.example`, with placeholder values, is committed.
-- **Permissions on every endpoint.** Reading is open. Creating needs a login. Editing and deleting are limited to the owner or an admin (`IsOwnerOrReadOnly`). Strolls are private to their owner. The map hides buttons you can't use, but the API is what enforces the rules.
+- **Secrets in `.env`.** All secrets are loaded from `.env` (and `.env.prod` on the server), which are git-ignored. Only `.env.example`, with placeholder values, is committed.
+- **HTTPS in production.** Caddy serves the live site over HTTPS only, with HSTS, and the login and CSRF cookies are marked secure.
+- **Permissions on every endpoint.** Reading is open. Creating needs a login. Editing and deleting are limited to the owner or an admin (`IsOwnerOrReadOnly`). Strolls and sun reminders are private to their owner. The map hides buttons you can't use, but the API is what enforces the rules.
 - **CSRF protection.** Every request that changes data must carry Django's CSRF token; without it the API returns 403.
 - **Rate limiting.** Login and sign-up allow 10 attempts per minute per IP address, to slow down password guessing.
 - **Password rules.** Django's password validators require at least 8 characters, a password that isn't common and isn't all numbers, and one that isn't too similar to the username.
@@ -389,7 +423,11 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 
 - **Building heights are mostly estimates.** Only 19 buildings have a height tag in OpenStreetMap and 1,104 have a floor count. The other 2,164 (66%) use a 12m default, so their shadows are approximate.
 - **Shadow shapes are simplified.** The convex hull slightly overestimates shadows for L-shaped and U-shaped buildings, so drawn shadows fill courtyards. The spot sun/shade check mostly avoids this: it only counts buildings whose real footprint lies between the spot and the sun.
-- **Only buildings cast shadows.** Trees, terrain and clouds are ignored. A cloudy-weather check using a weather API is planned for CA2.
+- **Only buildings cast shadows.** Trees and terrain are ignored. Clouds come from one forecast for the whole city centre, so they don't vary street by street.
+- **Forecast range.** Open-Meteo covers about three months back to two weeks ahead. Other dates show the shadows for a clear sky, and say so.
+- **Sun times are checked every 10 minutes,** so a window's start and end are accurate to about 10 minutes.
+- **Reminders need Sun Trap open** (in a tab or as the installed app), and assume the phone is on Irish time. Waking a closed app would need Web Push and a scheduler on the server.
+- **Firefox can't install the app** (it doesn't support the install prompt); everything else works there.
 - **The coverage area is fixed.** It runs roughly from Temple Bar and O'Connell Bridge to St Stephen's Green and Merrion Square. Shadows stop at the edge of this area.
 - **Spots inside buildings.** OSM often places a pub as a point inside its own building. That building's shadow is ignored for that spot, which is usually right for beer gardens and terraces but not always.
 - **Sunniest route is a trade-off.** It uses a fixed shade penalty (each shaded metre counts as 3 metres). It's good at short sunny detours, but it isn't a guarantee of the absolute sunniest path.
@@ -457,6 +495,7 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the Open Database Licence (ODbL).
 - Map tiles from the OpenStreetMap Foundation tile servers.
+- Weather data by [Open-Meteo.com](https://open-meteo.com/), under CC BY 4.0.
 - Sun position calculations: [astral](https://github.com/sffjunkie/astral).
 - Routing: [pgRouting](https://pgrouting.org/).
 - Generative AI (Claude, by Anthropic) was used as a coding assistant for design discussion, code generation and debugging. I ran, tested and integrated everything in this repository.
