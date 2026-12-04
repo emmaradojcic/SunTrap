@@ -1,6 +1,6 @@
 from django.contrib.gis import admin
 
-from .models import Building, Spot, Stroll
+from .models import Building, Spot, Stroll, SunAlert
 
 
 @admin.register(Building)
@@ -19,3 +19,9 @@ class SpotAdmin(admin.GISModelAdmin):
 @admin.register(Stroll)
 class StrollAdmin(admin.GISModelAdmin):
     list_display = ("name", "source", "created_by", "created_at")
+
+
+@admin.register(SunAlert)
+class SunAlertAdmin(admin.ModelAdmin):
+    list_display = ("user", "spot", "created_at")
+    search_fields = ("user__username", "spot__name")

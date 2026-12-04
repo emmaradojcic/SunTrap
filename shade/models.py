@@ -66,6 +66,28 @@ class Stroll(models.Model):
         return self.name
 
 
+class SunAlert(models.Model):
+    """
+    "Remind me when it's sunny": someone watching a spot. It carries on every day
+    until they turn it off. The app works out the spot's sunny times each day and
+    notifies them 15 minutes before each one (see /api/alerts/upcoming/ and map.js).
+    """
+
+    MAX_PER_USER = 20   # each one costs a day's sun check, so keep the list sensible
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sun_alerts")
+    spot = models.ForeignKey(Spot, on_delete=models.CASCADE, related_name="sun_alerts")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "spot"], name="one_sun_alert_per_user_and_spot"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} → {self.spot}"
+
+
 class Walkway(models.Model):
     """
     One stretch of walkable street or path between two junctions, from OpenStreetMap.
