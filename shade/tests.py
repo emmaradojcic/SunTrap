@@ -12,12 +12,14 @@ answer is known in advance, then checks the app gets that answer.
 
 Sections 1-6 were written in October; the tests after them were added in CA2
 (API consistency, input checking, errors, the GeoDjango ORM queries, the
-walking area and the unconnected-corridor fix).
+walking area and the unconnected-corridor fix), then the installable app and
+the weather forecast.
 """
 import json
 from datetime import datetime
 from unittest import mock
 
+import requests
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 from django.contrib.gis.geos import GEOSGeometry, LineString, Point, Polygon
@@ -25,7 +27,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from . import services
+from . import services, weather
 from .models import Building, Spot, Stroll, Walkway
 from .schema import (
     NearestSpotCollectionSerializer,
@@ -833,3 +835,79 @@ class InstallableAppTests(TestCase):
         page = self.client.get("/").content.decode()
         self.assertIn('id="locate"', page)
         self.assertIn("Sun near me", page)
+
+
+# ---------------------------------------------------------------------------
+# Weather (Open-Meteo is faked, so these never touch the internet)
+# ---------------------------------------------------------------------------
+
+def fake_open_meteo(day="2026-06-21"):
+    """What Open-Meteo sends back: 24 hours, overcast in the morning, clear from noon."""
+    response = mock.Mock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = {"hourly": {
+        "time": [f"{day}T{h:02d}:00" for h in range(24)],
+        "cloud_cover": [100] * 12 + [5] * 12,
+        "sunshine_duration": [0.0] * 12 + [3600.0] * 12,   # seconds of sunshine in each hour
+    }}
+    return response
+
+
+@mock.patch("shade.weather.to_dublin_time")
+class WeatherTests(TestCase):
+    """/api/weather/ : the cloud forecast for the day, from Open-Meteo, kept in the cache."""
+
+    def setUp(self):
+        cache.clear()
+
+    def use_today(self, to_dublin_time, today="2026-06-20T09:00"):
+        # weather.py asks "what's today?" to check the date is in the forecast range
+        real = services.to_dublin_time
+        today = real(datetime.fromisoformat(today))
+        to_dublin_time.side_effect = lambda when=None: real(when) if when else today
+
+    @mock.patch("shade.weather.requests.get", return_value=fake_open_meteo())
+    def test_forecast_for_the_hour_asked_about(self, get, to_dublin_time):
+        self.use_today(to_dublin_time)
+        data = APIClient().get("/api/weather/", {"at": "2026-06-21T15:30"}).json()
+        self.assertTrue(data["available"])
+        self.assertEqual(len(data["hours"]), 24)
+        self.assertEqual(data["this_hour"], {"hour": 15, "cloud_cover": 5, "sunshine_minutes": 60, "sky": "Clear skies"})
+        self.assertEqual(data["hours"][9]["sky"], "Overcast")
+        self.assertEqual(get.call_args.kwargs["params"]["start_date"], "2026-06-21")
+
+    @mock.patch("shade.weather.requests.get", return_value=fake_open_meteo())
+    def test_one_call_to_open_meteo_per_day(self, get, to_dublin_time):
+        self.use_today(to_dublin_time)
+        client = APIClient()
+        for time in ("09:00", "12:00", "17:45"):
+            client.get("/api/weather/", {"at": f"2026-06-21T{time}"})
+        self.assertEqual(get.call_count, 1)   # the other two came from the cache
+
+    @mock.patch("shade.weather.requests.get")
+    def test_dates_without_a_forecast_dont_ask_open_meteo(self, get, to_dublin_time):
+        self.use_today(to_dublin_time)
+        data = APIClient().get("/api/weather/", {"at": "2027-06-21T15:00"}).json()   # a year ahead
+        self.assertFalse(data["available"])
+        self.assertIn("No forecast for this date", data["message"])
+        self.assertIsNone(data["this_hour"])
+        get.assert_not_called()
+
+    @mock.patch("shade.weather.requests.get", side_effect=requests.ConnectionError("no internet"))
+    def test_open_meteo_down_still_answers(self, get, to_dublin_time):
+        self.use_today(to_dublin_time)
+        response = APIClient().get("/api/weather/", {"at": "2026-06-21T15:00"})
+        self.assertEqual(response.status_code, 200)   # the map carries on without the weather
+        self.assertFalse(response.json()["available"])
+        self.assertEqual(response.json()["hours"], [])
+
+    def test_bad_time_is_a_400(self, to_dublin_time):
+        response = APIClient().get("/api/weather/", {"at": "teatime"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("at", response.json())
+
+    def test_sky_labels(self, to_dublin_time):
+        self.assertEqual(
+            [weather.sky_label(c) for c in (0, 19, 20, 49, 50, 84, 85, 100)],
+            ["Clear skies"] * 2 + ["Partly cloudy"] * 2 + ["Mostly cloudy"] * 2 + ["Overcast"] * 2,
+        )
