@@ -53,7 +53,7 @@ Built for the Advanced Web Mapping module (CA1), TU Dublin.
 | Back end | Python 3.12, Django 6.1 with GeoDjango, Django REST Framework, djangorestframework-gis, drf-spectacular (OpenAPI/Swagger) |
 | Sun position | `astral` (solar elevation and azimuth for Dublin) |
 | Front end | Leaflet 1.9.4, Bootstrap 5.3.3, plain JavaScript (`fetch`), OpenStreetMap tiles |
-| Data | OpenStreetMap via the Overpass API (buildings, outdoor spots, walking network) |
+| Data | OpenStreetMap via the Overpass API (buildings, outdoor spots, walking network); weather forecast from Open-Meteo |
 | Deployment | Development: Docker Compose with `web` (Django `runserver`), `db` (PostGIS + pgRouting), `pgadmin`, on a custom bridge network `172.28.0.0/16`. Production: Azure Ubuntu VM running `docker-compose.prod.yml` with Caddy (automatic HTTPS), Gunicorn and PostGIS |
 | Admin tools | Django admin (with map widgets), pgAdmin 4 |
 
@@ -116,7 +116,7 @@ All configuration comes from `.env`. See [`.env.example`](.env.example). No secr
 docker compose exec web python manage.py test shade
 ```
 
-78 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page. Django runs them against a temporary test database, so your real data isn't affected.
+84 automated tests in `shade/tests.py` cover the sun position, shadow direction, which spots are in the sun, stroll sunshine, quickest vs sunniest routing, permissions, validation and security (CSRF, login rate limiting, password rules), plus input checking for every endpoint, JSON error responses, the documented response shapes, nearest sunny spots, courtyards, the walking area, routing around unconnected paths and the installable-app manifest, service worker and offline page, and the weather forecast (with Open-Meteo faked, so the tests never need the internet). Django runs them against a temporary test database, so your real data isn't affected.
 
 ## Cloud deployment (Azure)
 
@@ -215,12 +215,14 @@ flowchart LR
 
     TILES["OpenStreetMap<br/>tile server"]
     OVERPASS["Overpass API<br/>(OpenStreetMap data)"]
+    METEO["Open-Meteo<br/>(weather forecast)"]
 
     UI -- "fetch(): JSON / GeoJSON<br/>session cookie + CSRF token" --> WEB
     WEB -- "ORM + spatial SQL" --> DB
     PGA -- "SQL" --> DB
     UI -- "map tiles" --> TILES
     WEB -. "import_osm (one-off, cached)" .-> OVERPASS
+    WEB -- "hourly cloud forecast (cached 30 min)" --> METEO
 ```
 
 The app follows Django's model-view-template pattern, with the business logic separated out:
@@ -228,6 +230,7 @@ The app follows Django's model-view-template pattern, with the business logic se
 | Part | File | Role |
 |---|---|---|
 | Models | `shade/models.py` | `Building`, `Spot`, `Stroll`, `Walkway` |
+| Weather | `shade/weather.py` | Gets Dublin's hourly cloud and sunshine forecast from Open-Meteo and caches it |
 | Spatial logic | `shade/services.py` | Sun position, shadows, sun/shade checks, nearest sunshine, stroll sunshine, routing. Kept out of the views so the same functions can be reused by WebSockets and the mobile app in CA2. |
 | API views | `shade/views.py`, `shade/auth_views.py` | Parse and validate requests, call `services.py`, return GeoJSON |
 | Validation | `shade/serializers.py` | Field and geometry rules (e.g. spots must be in County Dublin) |
@@ -341,6 +344,7 @@ Most endpoints take `?at=2027-06-21T15:00` (Dublin time, defaults to now) and `?
 | Method | Endpoint | Who | What it does |
 |---|---|---|---|
 | GET | `/api/sun/` | Anyone | Sun elevation and azimuth, sunrise, noon and sunset |
+| GET | `/api/weather/` | Anyone | The day's cloud cover and sunshine forecast, hour by hour (from Open-Meteo) |
 | GET | `/api/shadows/` | Anyone | Building shadows as a GeoJSON FeatureCollection |
 | GET | `/api/spots/` | Anyone | List spots (filter by `category`, `bbox`) |
 | POST | `/api/spots/` | Logged in | Add a spot (GeoJSON Feature) |

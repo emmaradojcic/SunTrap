@@ -113,6 +113,32 @@ Tests: `ErrorResponseTests` in `shade/tests.py`.
 | Phone, landscape | `map.css` | `@media (max-height: 500px) and (orientation: landscape)` | Slim, compact sidebar on the left, full height. The drawing banner centres over the map. |
 | Hide/show panel | `map.css` + `shade/static/shade/js/map.js` | `.panel-collapsed`, `setPanelOpen` | Phones only: "Hide controls" gives the map the whole screen, "Show controls" brings the panel back. `map.invalidateSize()` makes Leaflet re-measure the map. |
 
+## Installable app (PWA)
+
+| Part | File | Where | What it does |
+|---|---|---|---|
+| Manifest | `shade/templates/shade/manifest.webmanifest` | served at `/manifest.webmanifest` (`suntrap/urls.py`) | Name, start page, colours and icons, so phones can install Sun Trap. A template so icon links get versioned static names. |
+| Icons | `shade/static/shade/icons/` | linked from the manifest and `map.html` | 192 and 512 px (Android), a maskable 512 (safe inside Android's circle crop), 180 px for iPhone, 32 px favicon. |
+| Service worker | `shade/templates/shade/sw.js` | served at `/sw.js`, no-cache | Pre-caches the page's CSS/JS/icons and the offline page. Pages: network first, offline page if there's no connection. Versioned static files: cache first. Leaflet/Bootstrap/fonts: cached copy, refreshed in the background. The API is never cached (sun and shadows change with time). |
+| Offline page | `shade/templates/shade/offline.html` | `/offline/` | "You're offline", reloads by itself when the connection is back. |
+| Install link | `map.js` | "Installable app" section | Shows "Install app" when Chrome/Edge/Android fire `beforeinstallprompt`; on iPhone it shows the Share → Add to Home Screen steps. Firefox doesn't support the event, so the link stays hidden there. |
+| Sun near me | `map.js` | "Sun near me" section | `navigator.geolocation` puts the pin where the phone is, sets the time to now and lists the nearest sunshine. Outside the demo area it says how far away you are. |
+
+Tests: `InstallableAppTests` in `shade/tests.py`.
+
+## Weather ("is it actually sunny?")
+
+Shadows say where the sun *could* reach; the weather says whether clouds let it through.
+
+| Part | File | Where | What it does |
+|---|---|---|---|
+| Forecast | `shade/weather.py` | `day_forecast`, `weather_at` | Asks Open-Meteo for the day's hourly `cloud_cover` and `sunshine_duration` for Dublin. Saved in Django's cache for 30 minutes (5 if Open-Meteo failed), so every visitor and slider move shares one call. Dates outside about 3 months back to 2 weeks ahead aren't requested at all. |
+| Endpoint | `shade/views.py` | `WeatherView` → `/api/weather/?at=` | The whole day plus `this_hour`. If there's no forecast it still answers 200 with `available: false` and a `message`, because the map works without it. |
+| Response shape | `shade/schema.py` | `WeatherSerializer` | What Swagger shows. |
+| Map | `map.js` | "Weather" section: `loadWeather`, `showWeather`, `paintClouds` | Fetched once per date. Moving the slider looks up the hour: a line like "Overcast (100% cloud), so little direct sun this hour", "if the clouds part" on the spot count, and a strip of hourly cloud under the slider. |
+
+Tests: `WeatherTests` in `shade/tests.py` (Open-Meteo is replaced with `mock.patch`, so they never need the internet).
+
 ## Production setup
 
 | What | File | Where | What it does |
