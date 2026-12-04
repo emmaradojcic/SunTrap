@@ -1082,4 +1082,17 @@
   $("date").value = state.date;
   loadUser();
   loadDay().then(refresh);
+
+  // ---------- Installable app ----------
+
+  // Start the service worker (shade/templates/shade/sw.js), which lets phones install
+  // Sun Trap and shows a friendly page when there's no connection. Waiting for "load"
+  // keeps it from competing with the map's first requests.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch((error) => {
+        console.warn("Service worker not started:", error);
+      });
+    });
+  }
 })();
