@@ -8,7 +8,7 @@ Built for the Advanced Web Mapping module, TU Dublin: CA1 (the map, shadows, rou
 
 **Live site:** https://suntrap-emma.spaincentral.cloudapp.azure.com (API documentation at [`/api/docs/`](https://suntrap-emma.spaincentral.cloudapp.azure.com/api/docs/))
 
-![The Sun Trap map on an October afternoon: building shadows in indigo, sunny spots in yellow, shaded spots in grey](docs/screenshots/map-overview.png)
+![Sun Trap installed as an app: the blue dot from Sun near me at Trinity College, sunny spots in yellow, shaded spots in grey, building shadows in indigo, the weather line and a sun reminder in the panel](docs/screenshots/app-sun-near-me.png)
 
 ---
 
@@ -437,6 +437,44 @@ Errors come back as HTTP 400 with a plain-English message, for example `{"at": "
 - **Login rate limit storage.** The rate limit uses Django's in-memory cache, so it resets when the server restarts.
 
 ## Screenshots
+
+### New in CA2
+
+**Installed as an app, with Sun near me.** The blue dot is the phone's location, the circle how accurate it is. The panel shows the weather line, the hourly cloud strip under the slider, and a sun reminder.
+
+![Installed app with Sun near me](docs/screenshots/app-sun-near-me.png)
+
+**On the iPhone home screen.**
+
+![Sun Trap icon on an iPhone home screen](docs/screenshots/phone-home-screen.png)
+
+**A spot's sun times for the day, with the forecast and the reminder button.**
+
+![Spot popup with sun times](docs/screenshots/spot-sun-times.png)
+
+**Weather: the sky this hour and the day's cloud under the time slider.**
+
+![Weather line and cloud strip](docs/screenshots/weather-cloud-strip.png)
+
+**Walking area: everywhere within 5 minutes on foot, and how many spots in it are sunny.**
+
+![Five-minute walking area around St Stephen's Green](docs/screenshots/walking-area.png)
+
+**Sun reminders.**
+
+![Sun reminders list](docs/screenshots/sun-reminders.png)
+
+**Offline page from the service worker.**
+
+![You're offline page](docs/screenshots/offline-page.png)
+
+**New API endpoints in Swagger: weather, sun times and reminders.**
+
+![Weather endpoint](docs/screenshots/api-weather.png)
+![Sun times endpoint](docs/screenshots/api-sun-times.png)
+![Reminder endpoints](docs/screenshots/api-alerts.png)
+
+### From CA1
 
 **The map on a mid-October afternoon.** Long shadows cover most of the city; the parks and the Liffey quays stay sunny.
 
